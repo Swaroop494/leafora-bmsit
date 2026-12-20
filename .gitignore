@@ -8,6 +8,9 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
+.env
+server/.venv
+server/media
 dist
 dist-ssr
 .output

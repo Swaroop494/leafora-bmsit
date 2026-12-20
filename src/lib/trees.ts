@@ -1,6 +1,8 @@
-// Frontend-only data layer. Swap storage functions for API calls later.
+// Campus tree domain types, allometric/health rules, and API/cache helpers.
+// Sample trees are seeded on the backend (server/scripts/seed.py) inside the real PostGIS campus boundary.
+import { apiFetch } from "./auth";
 import { CAMPUS_TREE_CATALOG } from "./tree-id";
-import { DISEASE_DATABASE, screenTreeHealth } from "./disease-detection";
+import { screenTreeHealth } from "./disease-detection";
 import { calculateEcosystemBenefits } from "./ecosystem-calculator";
 
 export type HealthCategory = "Healthy" | "Watch" | "Stressed" | "Critical";
@@ -178,15 +180,14 @@ export function speciesInfo(name: string): SpeciesInfo {
   return SPECIES.find((s) => s.name.toLowerCase() === name.toLowerCase()) ?? SPECIES[0]!;
 }
 
-// Campus bounds (BMSIT, Yelahanka) for the schematic map.
-export const BOUNDS = { minLat: 13.1325, maxLat: 13.1375, minLng: 77.5655, maxLng: 77.5715 };
+/** Fallback zone labels; authoritative zones come from PostGIS via GET /campus/meta. */
 export const ZONES = [
   "Main Block",
-  "Library Lawn",
-  "Hostel Road",
-  "Sports Field",
-  "East Gate",
-  "Cafeteria Path",
+  "BS Narayan Block",
+  "CV Raman Block",
+  "Silver Jubilee Block",
+  "College Canteen A",
+  "BMS School of Architecture",
 ];
 
 export function makeScan(
@@ -201,10 +202,29 @@ export function makeScan(
         voiceNoteUrl?: string | undefined;
         notes?: string | undefined;
         diseaseId?: string | undefined;
+        health?:
+          | {
+              scores: Scan["scores"];
+              score: number;
+              category: HealthCategory;
+              diseaseId: string;
+              diseaseName: string;
+            }
+          | undefined;
       }
     | undefined,
 ): Scan {
-  const h = scoreHealth(symptoms, extra?.diseaseId);
+  const h = extra?.health
+    ? {
+        scores: extra.health.scores,
+        score: extra.health.score,
+        category: extra.health.category,
+        primaryDisease: {
+          id: extra.health.diseaseId,
+          commonName: extra.health.diseaseName,
+        },
+      }
+    : scoreHealth(symptoms, extra?.diseaseId);
   return {
     id: crypto.randomUUID(),
     date,
@@ -223,126 +243,16 @@ export function makeScan(
   };
 }
 
-function seed(): Tree[] {
-  const mk = (
-    id: string,
-    species: string,
-    lat: number,
-    lng: number,
-    zone: string,
-    hist: [string, number, number, SymptomKey[], string?][],
-    adoptedBy?: string,
-  ): Tree => ({
-    id,
-    species,
-    lat,
-    lng,
-    zone,
-    adoptedBy,
-    adoptionDate: adoptedBy ? "2026-08-15" : undefined,
-    candidates: [
-      { name: species, confidence: 92 },
-      { name: "Honge", confidence: 5 },
-      { name: "Jamun", confidence: 3 },
-    ],
-    stewardshipLog: adoptedBy
-      ? [
-          {
-            id: "st-1",
-            date: "2026-10-10",
-            stewardName: adoptedBy,
-            actionType: "watering",
-            notes: "Watered 50 liters around the dripline in evening.",
-          },
-          {
-            id: "st-2",
-            date: "2026-11-01",
-            stewardName: adoptedBy,
-            actionType: "mulching",
-            notes: "Applied 5 cm leaf mulch around root zone.",
-          },
-        ]
-      : [],
-    scans: hist.map(([d, g, ht, s, dis]) =>
-      makeScan(g, ht, s, ["leafFront", "bark", "whole"], d, { diseaseId: dis }),
-    ),
-  });
+const KEY = "leafora.trees.v3";
 
-  return [
-    mk(
-      "LF-0001",
-      "Neem",
-      13.1352,
-      77.5683,
-      "Main Block",
-      [
-        ["2026-06-02", 168, 11, []],
-        ["2026-10-14", 167, 11, ["leafSpot"], "earlyLeafSpot"],
-      ],
-      "Swaroop Patil",
-    ),
-    mk(
-      "LF-0002",
-      "Rain Tree",
-      13.1361,
-      77.5701,
-      "Library Lawn",
-      [["2026-09-01", 290, 16, []]],
-      "Prof. Chandrashekhar N",
-    ),
-    mk("LF-0003", "Gulmohar", 13.1338, 77.5672, "Hostel Road", [
-      ["2026-05-10", 140, 9, ["sparse"]],
-      ["2026-10-20", 138, 9, ["sparse", "dieback", "compaction"], "crownDieback"],
-    ]),
-    mk(
-      "LF-0004",
-      "Peepal",
-      13.1369,
-      77.5668,
-      "East Gate",
-      [["2026-08-11", 220, 14, ["yellowing"], "chlorosis"]],
-      "Gagan KS",
-    ),
-    mk("LF-0005", "Honge", 13.1332, 77.5698, "Sports Field", [["2026-10-01", 120, 8, []]]),
-    mk("LF-0006", "African Tulip", 13.1345, 77.5707, "Sports Field", [
-      ["2026-07-07", 150, 13, ["borer", "sap"], "trunkBorer"],
-      ["2026-11-02", 146, 13, ["borer", "sap", "girthLoss", "dieback"], "trunkBorer"],
-    ]),
-    mk(
-      "LF-0007",
-      "Jamun",
-      13.1358,
-      77.5662,
-      "Main Block",
-      [["2026-09-19", 132, 10, ["leafSpot"], "earlyLeafSpot"]],
-      "Sneha Tapse",
-    ),
-    mk(
-      "LF-0008",
-      "Indian Banyan",
-      13.1365,
-      77.5688,
-      "Library Lawn",
-      [["2026-08-01", 380, 18, []]],
-      "Madhurya B O",
-    ),
-    mk("LF-0009", "Tabebuia", 13.1342, 77.5691, "Cafeteria Path", [["2026-09-15", 95, 7, []]]),
-  ];
-}
-
-const KEY = "leafora.trees.v2";
 export function loadTrees(): Tree[] {
-  if (typeof window === "undefined") return seed();
+  if (typeof window === "undefined") return [];
   const raw = localStorage.getItem(KEY);
-  if (!raw) {
-    const s = seed();
-    localStorage.setItem(KEY, JSON.stringify(s));
-    return s;
-  }
+  if (!raw) return [];
   try {
     return JSON.parse(raw) as Tree[];
   } catch {
-    return seed();
+    return [];
   }
 }
 
@@ -351,6 +261,132 @@ export function saveTrees(trees: Tree[]) {
     localStorage.setItem(KEY, JSON.stringify(trees));
     window.dispatchEvent(new Event("leafora:update"));
   }
+}
+
+export async function fetchTreesFromApi(): Promise<Tree[]> {
+  const res = await apiFetch("/trees");
+  if (!res.ok) {
+    throw new Error(`Failed to fetch trees (${res.status})`);
+  }
+  const data = (await res.json()) as Tree[];
+  saveTrees(data);
+  return data;
+}
+
+export async function createTreeOnApi(payload: {
+  species: string;
+  lat: number;
+  lng: number;
+  locationAccuracyM?: number | undefined;
+  zone?: string | undefined;
+  candidates: { name: string; confidence: number }[];
+  scan: Scan;
+}): Promise<Tree> {
+  const res = await apiFetch("/trees", {
+    method: "POST",
+    body: JSON.stringify({
+      species: payload.species,
+      lat: payload.lat,
+      lng: payload.lng,
+      locationAccuracyM: payload.locationAccuracyM ?? null,
+      zone: payload.zone ?? null,
+      candidates: payload.candidates,
+      scan: {
+        date: payload.scan.date,
+        girthCm: payload.scan.girthCm,
+        heightM: payload.scan.heightM,
+        symptoms: payload.scan.symptoms,
+        scores: payload.scan.scores,
+        score: payload.scan.score,
+        category: payload.scan.category,
+        photos: payload.scan.photos,
+        detectedDiseaseId: payload.scan.detectedDiseaseId ?? null,
+        diseaseName: payload.scan.diseaseName ?? null,
+        notes: payload.scan.notes ?? null,
+        candidates: payload.candidates,
+      },
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to save tree (${res.status})`);
+  }
+  const created = (await res.json()) as Tree;
+  const current = loadTrees().filter((t) => t.id !== created.id);
+  saveTrees([...current, created]);
+  return created;
+}
+
+export async function uploadScanPhotos(
+  treeId: string,
+  scanId: string,
+  photos: Partial<Record<PhotoKey, Blob>>,
+): Promise<void> {
+  for (const [photoKey, blob] of Object.entries(photos) as [PhotoKey, Blob][]) {
+    if (!blob) continue;
+    const body = new FormData();
+    body.append("file", blob, `${photoKey}.jpg`);
+    const res = await apiFetch(
+      `/trees/${encodeURIComponent(treeId)}/scans/${encodeURIComponent(scanId)}/photos/${photoKey}`,
+      { method: "POST", body },
+    );
+    if (!res.ok) {
+      throw new Error(`Failed to upload ${photoKey} photo (${res.status})`);
+    }
+  }
+}
+
+export async function addScanOnApi(treeId: string, scan: Scan): Promise<Tree> {
+  const res = await apiFetch(`/trees/${encodeURIComponent(treeId)}/scans`, {
+    method: "POST",
+    body: JSON.stringify({
+      date: scan.date,
+      girthCm: scan.girthCm,
+      heightM: scan.heightM,
+      symptoms: scan.symptoms,
+      scores: scan.scores,
+      score: scan.score,
+      category: scan.category,
+      photos: scan.photos,
+      detectedDiseaseId: scan.detectedDiseaseId ?? null,
+      diseaseName: scan.diseaseName ?? null,
+      notes: scan.notes ?? null,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to save scan (${res.status})`);
+  }
+  const updated = (await res.json()) as Tree;
+  saveTrees(loadTrees().map((t) => (t.id === updated.id ? updated : t)));
+  return updated;
+}
+
+export async function adoptTreeOnApi(treeId: string, stewardName: string): Promise<Tree> {
+  const res = await apiFetch(`/trees/${encodeURIComponent(treeId)}/adopt`, {
+    method: "POST",
+    body: JSON.stringify({ stewardName }),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to adopt tree (${res.status})`);
+  }
+  const updated = (await res.json()) as Tree;
+  saveTrees(loadTrees().map((t) => (t.id === updated.id ? updated : t)));
+  return updated;
+}
+
+export async function addStewardshipOnApi(
+  treeId: string,
+  entry: Omit<StewardshipEntry, "id">,
+): Promise<Tree> {
+  const res = await apiFetch(`/trees/${encodeURIComponent(treeId)}/stewardship`, {
+    method: "POST",
+    body: JSON.stringify(entry),
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to save stewardship entry (${res.status})`);
+  }
+  const updated = (await res.json()) as Tree;
+  saveTrees(loadTrees().map((t) => (t.id === updated.id ? updated : t)));
+  return updated;
 }
 
 export function latest(t: Tree): Scan {

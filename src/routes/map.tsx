@@ -1,34 +1,27 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { ClientOnly, createFileRoute, Link } from "@tanstack/react-router";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { PageHead } from "@/components/SiteNav";
 import { HealthBadge } from "@/components/HealthBadge";
 import { EcosystemCalculatorModal } from "@/components/EcosystemCalculatorModal";
 import { NativePlantingAdvisorModal } from "@/components/NativePlantingAdvisorModal";
 import { PhenologyModal } from "@/components/PhenologyModal";
 import { useTrees } from "@/lib/use-trees";
-import {
-  BOUNDS,
-  estimateCarbon,
-  hazardIndex,
-  latest,
-  speciesInfo,
-  type HealthCategory,
-  type Tree,
-} from "@/lib/trees";
+import { estimateCarbon, hazardIndex, latest, speciesInfo, type HealthCategory } from "@/lib/trees";
 import { calculateZoneBiodiversity } from "@/lib/biodiversity";
-import { calculateEcosystemBenefits } from "@/lib/ecosystem-calculator";
 import {
-  Trees,
-  AlertTriangle,
-  Flame,
-  CloudRain,
-  Sprout,
-  Download,
-  Calendar,
-  Layers,
-} from "lucide-react";
+  fetchCampusFeatures,
+  fetchCampusMeta,
+  sectorColor,
+  type CampusFeatureCollection,
+  type CampusMeta,
+} from "@/lib/campus";
+import { requireAuthBeforeLoad } from "@/lib/route-guards";
+import { Trees, Sprout, Download } from "lucide-react";
+
+const CampusLeafletMap = lazy(() => import("@/components/CampusLeafletMap"));
 
 export const Route = createFileRoute("/map")({
+  beforeLoad: requireAuthBeforeLoad,
   head: () => ({
     meta: [
       { title: "Campus Map & Carbon Bank — Leafora" },
@@ -50,23 +43,22 @@ export const Route = createFileRoute("/map")({
 });
 
 const CATS: HealthCategory[] = ["Healthy", "Watch", "Stressed", "Critical"];
-const FILL: Record<HealthCategory, string> = {
-  Healthy: "fill-healthy",
-  Watch: "fill-watch",
-  Stressed: "fill-stressed",
-  Critical: "fill-critical",
-};
-
-const xy = (t: Tree) => ({
-  x: ((t.lng - BOUNDS.minLng) / (BOUNDS.maxLng - BOUNDS.minLng)) * 1000,
-  y: (1 - (t.lat - BOUNDS.minLat) / (BOUNDS.maxLat - BOUNDS.minLat)) * 700,
-});
 
 function MapPage() {
   const { trees } = useTrees();
   const [filter, setFilter] = useState<HealthCategory[]>(CATS);
+  const [selectedSector, setSelectedSector] = useState<string | null>(null);
   const [layer, setLayer] = useState<"health" | "hazard" | "cooling" | "biodiversity">("health");
   const [sel, setSel] = useState<string | null>(null);
+  const [campusFeatures, setCampusFeatures] = useState<CampusFeatureCollection | null>(null);
+  const [campusMeta, setCampusMeta] = useState<CampusMeta | null>(null);
+
+  useEffect(() => {
+    void Promise.all([fetchCampusFeatures(), fetchCampusMeta()]).then(([fc, meta]) => {
+      setCampusFeatures(fc);
+      setCampusMeta(meta);
+    });
+  }, []);
 
   // Modals state
   const [isEcoModalOpen, setIsEcoModalOpen] = useState(false);
@@ -74,8 +66,28 @@ function MapPage() {
   const [isPhenoModalOpen, setIsPhenoModalOpen] = useState(false);
 
   const activeTrees = trees ?? [];
-  const list = activeTrees.filter((t) => filter.includes(latest(t).category));
+
+  const sectorNames = Array.from(
+    new Set([
+      ...(campusFeatures?.features ?? [])
+        .filter((f) => f.properties.layer === "sector" && typeof f.properties.name === "string")
+        .map((f) => f.properties.name!.trim()),
+      ...activeTrees.map((t) => t.zone),
+    ]),
+  ).sort((a, b) => a.localeCompare(b));
+
+  const list = activeTrees.filter(
+    (t) =>
+      filter.includes(latest(t).category) && (selectedSector === null || t.zone === selectedSector),
+  );
   const selected = activeTrees.find((t) => t.id === sel);
+
+  const treesBySector = sectorNames
+    .map((sec) => ({
+      sector: sec,
+      trees: list.filter((t) => t.zone === sec),
+    }))
+    .filter((g) => g.trees.length > 0);
 
   // Aggregated Campus Ecosystem Bank
   const totalCo2Kg = activeTrees.reduce((acc, t) => {
@@ -320,236 +332,83 @@ function MapPage() {
           </div>
         </div>
 
+        {/* Sector Filter Pills */}
+        {sectorNames.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t pt-4">
+            <span className="eyebrow mr-1 text-muted-foreground">Sectors</span>
+            <button
+              type="button"
+              aria-pressed={selectedSector === null}
+              onClick={() => setSelectedSector(null)}
+              className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                selectedSector === null
+                  ? "border-ink bg-ink text-ink-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              All ({activeTrees.filter((t) => filter.includes(latest(t).category)).length})
+            </button>
+            {sectorNames.map((sec, idx) => {
+              const count = activeTrees.filter(
+                (t) => t.zone === sec && filter.includes(latest(t).category),
+              ).length;
+              const on = selectedSector === sec;
+              return (
+                <button
+                  key={sec}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => setSelectedSector(on ? null : sec)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                    on
+                      ? "border-ink bg-ink text-ink-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: sectorColor(sec, idx) }}
+                  />
+                  {sec}
+                  <span className="font-mono text-[10px] opacity-75">({count})</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Map Container & Sidebar */}
         <div className="mt-6 grid gap-8 lg:grid-cols-12">
-          {/* Schematic SVG Campus Map */}
-          <div className="grain relative overflow-hidden rounded-md border bg-card lg:col-span-8 shadow-sm">
-            <svg
-              viewBox="0 0 1000 700"
-              className="h-auto w-full select-none"
-              role="img"
-              aria-label="Schematic campus map"
-            >
-              {/* Campus Grounds & Paths */}
-              <g className="fill-muted/70 stroke-border">
-                <rect x="320" y="210" width="280" height="170" rx="4" />
-                <rect x="650" y="110" width="190" height="130" rx="4" />
-                <rect x="110" y="430" width="220" height="150" rx="4" />
-                <rect
-                  x="610"
-                  y="410"
-                  width="310"
-                  height="210"
-                  rx="100"
-                  className="fill-secondary/60"
-                />
-              </g>
-
-              {/* Main Spine Road */}
-              <path
-                d="M-20 400 C 300 370, 600 430, 1020 350"
-                className="fill-none stroke-stone-300 dark:stroke-stone-700"
-                strokeWidth="22"
-              />
-              <path
-                d="M500 0 L 500 700"
-                className="fill-none stroke-stone-200 dark:stroke-stone-800"
-                strokeWidth="8"
-                strokeDasharray="6 6"
-              />
-
-              {/* Zone Landmarks */}
-              <g className="eyebrow fill-muted-foreground" fontSize="13" letterSpacing="0.1em">
-                <text x="335" y="240">
-                  MAIN ACADEMIC BLOCK
-                </text>
-                <text x="665" y="140">
-                  LIBRARY & AUDITORIUM
-                </text>
-                <text x="125" y="460">
-                  STUDENT HOSTEL ROAD
-                </text>
-                <text x="705" y="520">
-                  SPORTS ARENA & CRICKET
-                </text>
-                <text x="80" y="120">
-                  WEST GATE
-                </text>
-                <text x="880" y="160">
-                  EAST GATE
-                </text>
-              </g>
-
-              {/* Biodiversity Hotspots Overlay */}
-              {layer === "biodiversity" && (
-                <g className="pointer-events-none">
-                  <circle
-                    cx="450"
-                    cy="290"
-                    r="140"
-                    fill="rgba(16, 185, 129, 0.12)"
-                    stroke="#10b981"
-                    strokeWidth="1.5"
-                    strokeDasharray="4 4"
-                  />
-                  <circle
-                    cx="740"
-                    cy="180"
-                    r="110"
-                    fill="rgba(16, 185, 129, 0.18)"
-                    stroke="#10b981"
-                    strokeWidth="2"
-                  />
-                  <text
-                    x="700"
-                    y="260"
-                    className="text-[11px] font-mono fill-emerald-700 font-bold"
-                  >
-                    H&apos; = 1.94 (Hotspot)
-                  </text>
-                  <text
-                    x="400"
-                    y="360"
-                    className="text-[11px] font-mono fill-emerald-700 font-bold"
-                  >
-                    H&apos; = 1.62 (Diverse)
-                  </text>
-                </g>
-              )}
-
-              {/* Tree Markers & Thematic Layers */}
-              {list.map((t) => {
-                const { x, y } = xy(t);
-                const s = latest(t);
-                const hz = hazardIndex(s);
-                const isSelected = sel === t.id;
-
-                return (
-                  <g
-                    key={t.id}
-                    className="cursor-pointer transition-transform hover:scale-125"
-                    onClick={() => setSel(t.id)}
-                    tabIndex={0}
-                    role="button"
-                    aria-label={`${t.species} ${t.id}, ${s.category}`}
-                    onKeyDown={(e) => e.key === "Enter" && setSel(t.id)}
-                  >
-                    {/* Microclimate Cooling Footprint Layer */}
-                    {layer === "cooling" && (
-                      <g className="pointer-events-none animate-pulse">
-                        <circle
-                          cx={x}
-                          cy={y}
-                          r={s.heightM * 5.2}
-                          className="fill-cyan-500/20 stroke-cyan-400"
-                          strokeWidth="1.5"
-                          strokeDasharray="3 3"
-                        />
-                        <text
-                          x={x}
-                          y={y - s.heightM * 5.2 - 3}
-                          textAnchor="middle"
-                          fontSize="9"
-                          className="fill-cyan-800 dark:fill-cyan-300 font-mono font-bold"
-                        >
-                          -{(1.5 + (s.heightM / 40) * 2.7).toFixed(1)}°C
-                        </text>
-                      </g>
-                    )}
-
-                    {/* Hazard Risk Halo */}
-                    {layer === "hazard" && hz >= 50 && (
-                      <g className="pointer-events-none">
-                        <circle
-                          cx={x}
-                          cy={y}
-                          r={32}
-                          className="fill-critical/20 stroke-critical animate-ping"
-                          strokeWidth="1.5"
-                        />
-                        <circle
-                          cx={x}
-                          cy={y}
-                          r={30}
-                          className="fill-critical/20 stroke-critical"
-                          strokeWidth="2"
-                        />
-                      </g>
-                    )}
-
-                    {/* Base Tree Marker */}
-                    <circle
-                      cx={x}
-                      cy={y}
-                      r={isSelected ? 16 : 11}
-                      className={`${FILL[s.category]} stroke-background transition-all`}
-                      strokeWidth={isSelected ? 4 : 2.5}
-                    />
-
-                    {/* Tree ID text on hover or selected */}
-                    {isSelected && (
-                      <g className="pointer-events-none">
-                        <rect
-                          x={x - 30}
-                          y={y - 34}
-                          width="60"
-                          height="18"
-                          rx="3"
-                          className="fill-ink"
-                        />
-                        <text
-                          x={x}
-                          y={y - 21}
-                          textAnchor="middle"
-                          className="fill-ink-foreground font-mono font-bold text-[10px]"
-                        >
-                          {t.id}
-                        </text>
-                      </g>
-                    )}
-                  </g>
-                );
-              })}
-            </svg>
-
-            {/* Layer Legend in map bottom corner */}
-            <div className="absolute bottom-3 left-3 rounded-md bg-background/90 p-2.5 text-[11px] shadow-sm backdrop-blur-xs border space-y-1">
-              <span className="font-bold text-foreground block">
-                Active Layer: {layer.toUpperCase()}
-              </span>
-              {layer === "cooling" && (
-                <p className="text-cyan-700 dark:text-cyan-400">
-                  Dashed circles show canopy thermal shadow (-1.5°C to -4.2°C ambient reduction).
-                </p>
-              )}
-              {layer === "hazard" && (
-                <p className="text-critical font-medium">
-                  Red pulsing rings indicate trees with Hazard Risk Index ≥ 50 requiring arborist
-                  audit.
-                </p>
-              )}
-              {layer === "biodiversity" && (
-                <p className="text-emerald-700 dark:text-emerald-400">
-                  Green zones show high Shannon-Wiener diversity index (H&apos; &gt; 1.6).
-                </p>
-              )}
-              {layer === "health" && (
-                <div className="flex items-center gap-3 pt-0.5">
-                  <span className="flex items-center gap-1">
-                    <span className="h-2 w-2 rounded-full bg-healthy" /> Healthy
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="h-2 w-2 rounded-full bg-watch" /> Watch
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="h-2 w-2 rounded-full bg-stressed" /> Stressed
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="h-2 w-2 rounded-full bg-critical" /> Critical
-                  </span>
+          {/* Interactive Leaflet Campus Map (Client-only) */}
+          <div className="lg:col-span-8">
+            <ClientOnly
+              fallback={
+                <div className="grid h-[540px] place-items-center rounded-md border bg-card font-mono text-xs text-muted-foreground md:h-[640px]">
+                  Loading BMSIT&amp;M satellite campus map…
                 </div>
-              )}
-            </div>
+              }
+            >
+              <Suspense
+                fallback={
+                  <div className="grid h-[540px] place-items-center rounded-md border bg-card font-mono text-xs text-muted-foreground md:h-[640px]">
+                    Loading BMSIT&amp;M satellite campus map…
+                  </div>
+                }
+              >
+                <CampusLeafletMap
+                  trees={list}
+                  allTrees={activeTrees}
+                  campusFeatures={campusFeatures}
+                  campusMeta={campusMeta}
+                  layer={layer}
+                  selectedId={sel}
+                  onSelectTree={setSel}
+                  activeSector={selectedSector}
+                  onSelectSector={setSelectedSector}
+                  zoneBiodiversity={zoneBiodiversity}
+                />
+              </Suspense>
+            </ClientOnly>
           </div>
 
           {/* Sidebar: Tree Details & Inventory List */}
@@ -638,32 +497,75 @@ function MapPage() {
               </div>
             )}
 
-            {/* Filtered Trees List */}
+            {/* Filtered Trees List Grouped by Sector */}
             <div className="space-y-3">
-              <span className="eyebrow text-muted-foreground">
-                Campus Inventory ({list.length} Trees)
-              </span>
-              <ul className="divide-y rounded-md border bg-card max-h-80 overflow-y-auto">
-                {list.map((t) => (
-                  <li key={t.id}>
-                    <button
-                      onClick={() => setSel(t.id)}
-                      className={`flex w-full items-center justify-between p-3 text-left transition-colors hover:bg-muted ${
-                        sel === t.id ? "bg-primary/10" : ""
-                      }`}
-                    >
-                      <div>
-                        <span className="font-medium text-xs text-foreground">{t.species}</span>
-                        <span className="ml-2 font-mono text-[10px] text-muted-foreground">
-                          {t.id}
+              <div className="flex items-center justify-between">
+                <span className="eyebrow text-muted-foreground">
+                  {selectedSector ? `${selectedSector} Inventory` : "Campus Inventory by Sector"} (
+                  {list.length} Trees)
+                </span>
+                {selectedSector && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSector(null)}
+                    className="text-[11px] font-medium text-primary underline underline-offset-2"
+                  >
+                    Show all
+                  </button>
+                )}
+              </div>
+              <div className="max-h-96 space-y-3 overflow-y-auto pr-0.5">
+                {treesBySector.length === 0 ? (
+                  <div className="rounded-md border border-dashed bg-card p-5 text-center text-xs text-muted-foreground">
+                    No trees match the selected sector and health filters.
+                  </div>
+                ) : (
+                  treesBySector.map((group) => (
+                    <div key={group.sector} className="overflow-hidden rounded-md border bg-card">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedSector(selectedSector === group.sector ? null : group.sector)
+                        }
+                        className="flex w-full items-center justify-between border-b bg-muted/40 px-3 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-foreground hover:bg-muted/70"
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: sectorColor(group.sector) }}
+                          />
+                          {group.sector}
                         </span>
-                        <span className="block text-[10px] text-muted-foreground">{t.zone}</span>
-                      </div>
-                      <HealthBadge cat={latest(t).category} score={latest(t).score} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
+                        <span className="font-mono text-[10px] text-muted-foreground">
+                          {group.trees.length} {group.trees.length === 1 ? "tree" : "trees"}
+                        </span>
+                      </button>
+                      <ul className="divide-y">
+                        {group.trees.map((t) => (
+                          <li key={t.id}>
+                            <button
+                              onClick={() => setSel(t.id)}
+                              className={`flex w-full items-center justify-between p-3 text-left transition-colors hover:bg-muted ${
+                                sel === t.id ? "bg-primary/10" : ""
+                              }`}
+                            >
+                              <div>
+                                <span className="text-xs font-medium text-foreground">
+                                  {t.species}
+                                </span>
+                                <span className="ml-2 font-mono text-[10px] text-muted-foreground">
+                                  {t.id}
+                                </span>
+                              </div>
+                              <HealthBadge cat={latest(t).category} score={latest(t).score} />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           </aside>
         </div>

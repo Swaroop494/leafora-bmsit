@@ -14,7 +14,9 @@ import { Route as CaptureRouteImport } from './routes/capture'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MapRouteImport } from './routes/map'
 import { Route as MethodRouteImport } from './routes/method'
+import { Route as RegisterRouteImport } from './routes/register'
 import { Route as RoadmapRouteImport } from './routes/roadmap'
+import { Route as AdminCampusRouteImport } from './routes/admin.campus'
 import { Route as TreesIdRouteImport } from './routes/trees.$id'
 
 const IndexRoute = IndexRouteImport.update({
@@ -42,9 +44,19 @@ const MethodRoute = MethodRouteImport.update({
   path: '/method',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RegisterRoute = RegisterRouteImport.update({
+  id: '/register',
+  path: '/register',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const RoadmapRoute = RoadmapRouteImport.update({
   id: '/roadmap',
   path: '/roadmap',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminCampusRoute = AdminCampusRouteImport.update({
+  id: '/admin/campus',
+  path: '/admin/campus',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TreesIdRoute = TreesIdRouteImport.update({
@@ -59,7 +71,9 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/map': typeof MapRoute
   '/method': typeof MethodRoute
+  '/register': typeof RegisterRoute
   '/roadmap': typeof RoadmapRoute
+  '/admin/campus': typeof AdminCampusRoute
   '/trees/$id': typeof TreesIdRoute
 }
 export interface FileRoutesByTo {
@@ -68,7 +82,9 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/map': typeof MapRoute
   '/method': typeof MethodRoute
+  '/register': typeof RegisterRoute
   '/roadmap': typeof RoadmapRoute
+  '/admin/campus': typeof AdminCampusRoute
   '/trees/$id': typeof TreesIdRoute
 }
 export interface FileRoutesById {
@@ -78,16 +94,34 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/map': typeof MapRoute
   '/method': typeof MethodRoute
+  '/register': typeof RegisterRoute
   '/roadmap': typeof RoadmapRoute
+  '/admin/campus': typeof AdminCampusRoute
   '/trees/$id': typeof TreesIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/capture' | '/login' | '/map' | '/method' | '/roadmap' | '/trees/$id'
+    | '/'
+    | '/capture'
+    | '/login'
+    | '/map'
+    | '/method'
+    | '/register'
+    | '/roadmap'
+    | '/admin/campus'
+    | '/trees/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
-    '/' | '/capture' | '/login' | '/map' | '/method' | '/roadmap' | '/trees/$id'
+    | '/'
+    | '/capture'
+    | '/login'
+    | '/map'
+    | '/method'
+    | '/register'
+    | '/roadmap'
+    | '/admin/campus'
+    | '/trees/$id'
   id:
     | '__root__'
     | '/'
@@ -95,7 +129,9 @@ export interface FileRouteTypes {
     | '/login'
     | '/map'
     | '/method'
+    | '/register'
     | '/roadmap'
+    | '/admin/campus'
     | '/trees/$id'
   fileRoutesById: FileRoutesById
 }
@@ -105,7 +141,9 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   MapRoute: typeof MapRoute
   MethodRoute: typeof MethodRoute
+  RegisterRoute: typeof RegisterRoute
   RoadmapRoute: typeof RoadmapRoute
+  AdminCampusRoute: typeof AdminCampusRoute
   TreesIdRoute: typeof TreesIdRoute
 }
 
@@ -146,11 +184,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MethodRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/register': {
+      id: '/register'
+      path: '/register'
+      fullPath: '/register'
+      preLoaderRoute: typeof RegisterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/roadmap': {
       id: '/roadmap'
       path: '/roadmap'
       fullPath: '/roadmap'
       preLoaderRoute: typeof RoadmapRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/campus': {
+      id: '/admin/campus'
+      path: '/admin/campus'
+      fullPath: '/admin/campus'
+      preLoaderRoute: typeof AdminCampusRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/trees/$id': {
@@ -169,7 +221,9 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   MapRoute: MapRoute,
   MethodRoute: MethodRoute,
+  RegisterRoute: RegisterRoute,
   RoadmapRoute: RoadmapRoute,
+  AdminCampusRoute: AdminCampusRoute,
   TreesIdRoute: TreesIdRoute,
 }
 export const routeTree = rootRouteImport

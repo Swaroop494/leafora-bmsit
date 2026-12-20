@@ -9,6 +9,9 @@ import { EcosystemCalculatorModal } from "@/components/EcosystemCalculatorModal"
 import { PhenologyModal } from "@/components/PhenologyModal";
 import { useTrees } from "@/lib/use-trees";
 import {
+  addScanOnApi,
+  addStewardshipOnApi,
+  adoptTreeOnApi,
   hazardIndex,
   latest,
   makeScan,
@@ -17,6 +20,7 @@ import {
   type SymptomKey,
   type Tree,
 } from "@/lib/trees";
+import { requireAuthBeforeLoad } from "@/lib/route-guards";
 import { screenTreeHealth } from "@/lib/disease-detection";
 import { calculateEcosystemBenefits } from "@/lib/ecosystem-calculator";
 import {
@@ -34,6 +38,7 @@ import {
 } from "lucide-react";
 
 export const Route = createFileRoute("/trees/$id")({
+  beforeLoad: requireAuthBeforeLoad,
   head: ({ params }) => ({
     meta: [
       { title: `Tree ${params.id} — Leafora Health Record` },
@@ -102,38 +107,43 @@ function TreePage() {
     const newScan = makeScan(newG, newH, sym, s.photos, new Date().toISOString(), {
       diseaseId: disease.primaryDisease.id,
     });
-    setTree((curr) => ({
-      ...curr,
-      scans: [...curr.scans, newScan],
-    }));
+    void addScanOnApi(id, newScan).catch(() => {
+      setTree((curr) => ({
+        ...curr,
+        scans: [...curr.scans, newScan],
+      }));
+    });
     setSym([]);
     setRescanGirth("");
     setRescanHeight("");
   }
 
   function handleAdopt(stewardName: string) {
-    setTree((curr) => ({
-      ...curr,
-      adoptedBy: stewardName,
-      adoptionDate: new Date().toISOString().slice(0, 10),
-    }));
+    void adoptTreeOnApi(id, stewardName).catch(() => {
+      setTree((curr) => ({
+        ...curr,
+        adoptedBy: stewardName,
+        adoptionDate: new Date().toISOString().slice(0, 10),
+      }));
+    });
   }
 
   function handleAddStewardshipLog(
     action: "watering" | "mulching" | "pruning" | "compost" | "observation",
     notes: string,
   ) {
-    const entry = {
-      id: `st-${Date.now()}`,
+    const payload = {
       date: new Date().toISOString().slice(0, 10),
       stewardName: t?.adoptedBy || "Student Steward",
       actionType: action,
       notes,
     };
-    setTree((curr) => ({
-      ...curr,
-      stewardshipLog: [entry, ...(curr.stewardshipLog || [])],
-    }));
+    void addStewardshipOnApi(id, payload).catch(() => {
+      setTree((curr) => ({
+        ...curr,
+        stewardshipLog: [{ id: `st-${Date.now()}`, ...payload }, ...(curr.stewardshipLog || [])],
+      }));
+    });
   }
 
   return (

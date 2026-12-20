@@ -1,14 +1,28 @@
 import { useCallback, useEffect, useState } from "react";
-import { loadTrees, saveTrees, type Tree } from "./trees";
+import { fetchTreesFromApi, loadTrees, saveTrees, type Tree } from "./trees";
 
 export function useTrees() {
   const [trees, setTrees] = useState<Tree[] | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      const fresh = await fetchTreesFromApi();
+      setTrees(fresh);
+    } catch {
+      setTrees(loadTrees());
+    }
+  }, []);
+
   useEffect(() => {
+    const cached = loadTrees();
+    if (cached.length > 0) setTrees(cached);
+    void reload();
+
     const sync = () => setTrees(loadTrees());
-    sync();
     window.addEventListener("leafora:update", sync);
     return () => window.removeEventListener("leafora:update", sync);
-  }, []);
+  }, [reload]);
+
   const update = useCallback((fn: (t: Tree[]) => Tree[]) => saveTrees(fn(loadTrees())), []);
-  return { trees, update };
+  return { trees, update, reload };
 }

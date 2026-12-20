@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { category, estimateCarbon, scoreHealth, hazardIndex, type SymptomKey } from "./trees";
+import {
+  barkScoreFromRatios,
+  crownScoreFromRatios,
+  inferSymptomsFromSignals,
+  leafScoreFromRatios,
+  scoreHealthFromSignals,
+  type ColourRatios,
+} from "./image-health";
 import { identifySpeciesWithTreeID, extractTreeIDFeatures, CAMPUS_TREE_CATALOG } from "./tree-id";
 import { screenTreeHealth, generateGradCamPoints, DISEASE_DATABASE } from "./disease-detection";
 import { calculateEcosystemBenefits } from "./ecosystem-calculator";
@@ -63,6 +71,57 @@ describe("TreeID Leaf Identification Engine (Manu Chopra)", () => {
     expect(sumConf).toBe(100);
     expect(res.candidates[0]!.confidence).toBeGreaterThanOrEqual(res.candidates[1]!.confidence);
     expect(res.candidates[1]!.confidence).toBeGreaterThanOrEqual(res.candidates[2]!.confidence);
+  });
+});
+
+function ratios(partial: Partial<ColourRatios>): ColourRatios {
+  return {
+    green: 0,
+    yellow: 0,
+    brown: 0,
+    dark: 0,
+    pale: 0,
+    other: 0,
+    sampled: 1000,
+    ...partial,
+  };
+}
+
+describe("Image-based tree health scoring", () => {
+  it("scores a green leaf photo higher than a spotted, chlorotic leaf", () => {
+    const healthy = leafScoreFromRatios(ratios({ green: 0.72, other: 0.28 }));
+    const diseased = leafScoreFromRatios(
+      ratios({ green: 0.22, yellow: 0.28, brown: 0.3, dark: 0.12 }),
+    );
+    expect(healthy).toBeGreaterThan(80);
+    expect(diseased).toBeLessThan(healthy);
+    expect(diseased).toBeLessThan(60);
+  });
+
+  it("lowers bark and crown scores when photos show holes or a thin canopy", () => {
+    expect(barkScoreFromRatios(ratios({ brown: 0.7, other: 0.3 }))).toBeGreaterThan(80);
+    expect(barkScoreFromRatios(ratios({ brown: 0.4, dark: 0.28, other: 0.32 }))).toBeLessThan(70);
+    expect(crownScoreFromRatios(ratios({ green: 0.62, other: 0.38 }))).toBeGreaterThan(75);
+    expect(crownScoreFromRatios(ratios({ green: 0.08, brown: 0.4, other: 0.52 }))).toBeLessThan(55);
+  });
+
+  it("computes the overall health score from uploaded photo signals", () => {
+    const healthy = scoreHealthFromSignals({
+      leaf: ratios({ green: 0.74, other: 0.26 }),
+      bark: ratios({ brown: 0.68, other: 0.32 }),
+      crown: ratios({ green: 0.66, other: 0.34 }),
+    });
+    const stressed = scoreHealthFromSignals({
+      leaf: ratios({ green: 0.18, yellow: 0.3, brown: 0.32, dark: 0.12 }),
+      bark: ratios({ brown: 0.35, dark: 0.3, other: 0.35 }),
+      crown: ratios({ green: 0.1, brown: 0.42, other: 0.48 }),
+    });
+    expect(healthy.overallHealthScore).toBeGreaterThan(stressed.overallHealthScore);
+    expect(healthy.category).toBe("Healthy");
+    expect(["Stressed", "Critical"]).toContain(stressed.category);
+    expect(inferSymptomsFromSignals({ leaf: ratios({ brown: 0.2, dark: 0.05 }) })).toContain(
+      "leafSpot",
+    );
   });
 });
 

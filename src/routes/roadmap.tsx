@@ -5,7 +5,7 @@ import { EcosystemCalculatorModal } from "@/components/EcosystemCalculatorModal"
 import { NativePlantingAdvisorModal } from "@/components/NativePlantingAdvisorModal";
 import { PhenologyModal } from "@/components/PhenologyModal";
 import { QrTagModal } from "@/components/QrTagModal";
-import { loadTrees } from "@/lib/trees";
+import { useTrees } from "@/lib/use-trees";
 import {
   Trees,
   Activity,
@@ -51,8 +51,8 @@ function RoadmapPage() {
   const [isQrOpen, setIsQrOpen] = useState(false);
   const [offlineSyncSimulated, setOfflineSyncSimulated] = useState(false);
 
-  const trees = loadTrees();
-  const sampleTree = trees[0]!;
+  const { trees } = useTrees();
+  const sampleTree = trees?.[0];
 
   const features = [
     {
@@ -71,7 +71,7 @@ function RoadmapPage() {
       tag: "Temporal Monitoring",
       desc: "Multi-scan health history per tree with automated alert triggers whenever a health score drops or transitions to Stressed or Critical state.",
       actionLabel: "View Sample Tree Record",
-      link: `/trees/${sampleTree.id}`,
+      link: `/trees/${sampleTree?.id ?? "LF-0001"}`,
     },
     {
       num: "03",
@@ -134,7 +134,7 @@ function RoadmapPage() {
       tag: "Community",
       desc: "Empowers students, faculty, and campus clubs to adopt trees, log watering/mulching care activities, and earn Campus Green Guardian badges.",
       actionLabel: "Adopt a Tree",
-      link: `/trees/${sampleTree.id}`,
+      link: `/trees/${sampleTree?.id ?? "LF-0001"}`,
     },
     {
       num: "10",
@@ -231,7 +231,9 @@ function RoadmapPage() {
       <EcosystemCalculatorModal isOpen={isEcoOpen} onClose={() => setIsEcoOpen(false)} />
       <NativePlantingAdvisorModal isOpen={isNativeOpen} onClose={() => setIsNativeOpen(false)} />
       <PhenologyModal isOpen={isPhenoOpen} onClose={() => setIsPhenoOpen(false)} />
-      <QrTagModal tree={sampleTree} isOpen={isQrOpen} onClose={() => setIsQrOpen(false)} />
+      {sampleTree && (
+        <QrTagModal tree={sampleTree} isOpen={isQrOpen} onClose={() => setIsQrOpen(false)} />
+      )}
     </div>
   );
 }

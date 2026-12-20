@@ -6,20 +6,28 @@ import { GradCamOverlay } from "@/components/GradCamOverlay";
 import { LeafSegmentationView } from "@/components/LeafSegmentationView";
 import { VoiceNoteRecorder } from "@/components/VoiceNoteRecorder";
 import {
-  BOUNDS,
   CAPTURE_INPUTS,
   HEALTH_WEIGHTS,
   SYMPTOMS,
   ZONES,
+  createTreeOnApi,
   loadTrees,
   makeScan,
   nextId,
   saveTrees,
   speciesInfo,
-  hazardIndex,
+  uploadScanPhotos,
   type PhotoKey,
   type SymptomKey,
 } from "@/lib/trees";
+import {
+  compressImageFile,
+  isSupportedImageFile,
+  makeSampleTreePhotos,
+  screenTreeHealthFromPhotos,
+} from "@/lib/image-health";
+import { fetchCampusMeta, type CampusMeta } from "@/lib/campus";
+import { requireAuthBeforeLoad } from "@/lib/route-guards";
 import { identifySpeciesWithTreeID, type IdentificationResult } from "@/lib/tree-id";
 import { screenTreeHealth, type DiseaseDetectionResult } from "@/lib/disease-detection";
 import { calculateEcosystemBenefits } from "@/lib/ecosystem-calculator";
@@ -27,6 +35,7 @@ import { TRANSLATIONS, getCurrentLanguage, type LanguageCode } from "@/lib/i18n"
 import { Eye, ShieldAlert, Sparkles, Volume2 } from "lucide-react";
 
 export const Route = createFileRoute("/capture")({
+  beforeLoad: requireAuthBeforeLoad,
   head: () => ({
     meta: [
       { title: "Capture a Tree — Leafora AI Screening" },
@@ -48,21 +57,32 @@ export const Route = createFileRoute("/capture")({
 });
 
 type Photos = Partial<Record<PhotoKey, string>>;
+type PhotoBlobs = Partial<Record<PhotoKey, Blob>>;
 
 function Capture() {
   const navigate = useNavigate();
   const [photos, setPhotos] = useState<Photos>({});
+  const [photoBlobs, setPhotoBlobs] = useState<PhotoBlobs>({});
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [girth, setGirth] = useState("165");
   const [height, setHeight] = useState("11");
-  const [symptoms, setSymptoms] = useState<SymptomKey[]>(["leafSpot"]);
+  const [symptoms, setSymptoms] = useState<SymptomKey[]>([]);
   const [zone, setZone] = useState(ZONES[0]!);
-  const [gps, setGps] = useState<{ lat: number; lng: number; src: string } | null>(null);
+  const [campusMeta, setCampusMeta] = useState<CampusMeta | null>(null);
+  const [gps, setGps] = useState<{
+    lat: number;
+    lng: number;
+    accuracy?: number | undefined;
+    src: string;
+  } | null>(null);
   const [stamp, setStamp] = useState("");
   const [voiceNoteUrl, setVoiceNoteUrl] = useState<string | undefined>();
   const [fieldRemarks, setFieldRemarks] = useState("");
 
   // AI inference state
   const [analysed, setAnalysed] = useState(false);
+  const [analysing, setAnalysing] = useState(false);
+  const [diseaseResult, setDiseaseResult] = useState<DiseaseDetectionResult | null>(null);
   const [selectedSpecies, setSelectedSpecies] = useState<string>("");
   const [activeTab, setActiveTab] = useState<"health" | "treeId" | "gradcam">("health");
 
@@ -78,31 +98,45 @@ function Capture() {
 
   useEffect(() => {
     setStamp(new Date().toLocaleString());
-    locate();
+    void fetchCampusMeta().then((meta) => {
+      setCampusMeta(meta);
+      if (meta.zones.length > 0) setZone(meta.zones[0]!);
+      locate(meta);
+    });
   }, []);
 
-  function locate() {
-    const fallback = () =>
-      setGps({
-        lat: BOUNDS.minLat + Math.random() * (BOUNDS.maxLat - BOUNDS.minLat),
-        lng: BOUNDS.minLng + Math.random() * (BOUNDS.maxLng - BOUNDS.minLng),
-        src: "approximate (campus GPS simulation)",
-      });
+  function locate(meta: CampusMeta | null = campusMeta) {
+    const b = meta?.bounds;
+    const fallback = () => {
+      if (meta?.center) {
+        setGps({
+          lat: meta.center[0],
+          lng: meta.center[1],
+          src: "campus center (derived from OSM boundary)",
+        });
+      } else {
+        setGps({
+          lat: 13.13374,
+          lng: 77.56817,
+          src: "campus center fallback",
+        });
+      }
+    };
 
     if (!navigator.geolocation) return fallback();
     navigator.geolocation.getCurrentPosition(
       (p) => {
-        const { latitude: lat, longitude: lng } = p.coords;
+        const { latitude: lat, longitude: lng, accuracy } = p.coords;
         const inside =
-          lat > BOUNDS.minLat && lat < BOUNDS.maxLat && lng > BOUNDS.minLng && lng < BOUNDS.maxLng;
+          !b || (lat >= b.minLat && lat <= b.maxLat && lng >= b.minLng && lng <= b.maxLng);
         if (inside) {
-          setGps({ lat, lng, src: "device GPS" });
+          setGps({ lat, lng, accuracy, src: "device GPS" });
         } else {
           fallback();
         }
       },
       fallback,
-      { timeout: 5000 },
+      { timeout: 5000, enableHighAccuracy: true },
     );
   }
 
@@ -121,34 +155,67 @@ function Capture() {
   const chosenSpecies = selectedSpecies || treeIdResult.candidates[0]!.species.name;
   const currentSpeciesInfo = speciesInfo(chosenSpecies);
 
-  // Plant-Health-Monitoring Pathological Screening Inference
-  const diseaseResult: DiseaseDetectionResult = screenTreeHealth(
+  const fallbackDiseaseResult: DiseaseDetectionResult = screenTreeHealth(
     symptoms,
     imageSeedKey || "leaf-spot-sample",
   );
+  const screening = diseaseResult ?? fallbackDiseaseResult;
 
   // Carbon and Ecosystem Allometry
   const eco = calculateEcosystemBenefits(g, h, currentSpeciesInfo.woodDensity);
 
-  function onFile(key: PhotoKey, f: File | undefined) {
+  async function onFile(key: PhotoKey, f: File | undefined) {
     if (!f) return;
-    setPhotos((p) => ({ ...p, [key]: URL.createObjectURL(f) }));
+    setPhotoError(null);
+    if (!isSupportedImageFile(f)) {
+      setPhotoError("Please upload a tree photo (JPEG, PNG, WebP, or HEIC).");
+      return;
+    }
+    if (f.size > 12 * 1024 * 1024) {
+      setPhotoError("Each photo must be 12 MB or smaller.");
+      return;
+    }
+    try {
+      const compressed = await compressImageFile(f);
+      setPhotos((p) => ({ ...p, [key]: compressed.dataUrl }));
+      setPhotoBlobs((p) => ({ ...p, [key]: compressed.blob }));
+      setAnalysed(false);
+      setDiseaseResult(null);
+    } catch {
+      setPhotoError("That image could not be read. Try another photo of the tree.");
+    }
+  }
+
+  async function handleQuickSampleLoad(kind: "healthy" | "stressed" = "healthy") {
+    const samples = makeSampleTreePhotos(kind);
+    setPhotos(samples);
+    const blobs: PhotoBlobs = {};
+    for (const [key, dataUrl] of Object.entries(samples) as [PhotoKey, string][]) {
+      const res = await fetch(dataUrl);
+      blobs[key] = await res.blob();
+    }
+    setPhotoBlobs(blobs);
+    setPhotoError(null);
     setAnalysed(false);
+    setDiseaseResult(null);
   }
 
-  function handleQuickSampleLoad() {
-    // Fills sample photos for quick demo testing
-    setPhotos({
-      leafFront:
-        "https://images.unsplash.com/photo-1542273917363-3b1817f69a2d?auto=format&fit=crop&w=600&q=80",
-      bark: "https://images.unsplash.com/photo-1513836279014-a89f7a76ae86?auto=format&fit=crop&w=600&q=80",
-      whole:
-        "https://images.unsplash.com/photo-1448375240586-882707db888b?auto=format&fit=crop&w=600&q=80",
-    });
-    setAnalysed(true);
+  async function runAnalysis() {
+    if (!canAnalyse) return;
+    setAnalysing(true);
+    setPhotoError(null);
+    try {
+      const result = await screenTreeHealthFromPhotos(photos, symptoms);
+      setDiseaseResult(result);
+      setAnalysed(true);
+    } catch {
+      setPhotoError("Could not analyse the uploaded photos. Please try again.");
+    } finally {
+      setAnalysing(false);
+    }
   }
 
-  function save() {
+  async function save() {
     if (!gps) return;
     const scan = makeScan(
       g,
@@ -160,28 +227,58 @@ function Capture() {
         photoUrls: photos,
         voiceNoteUrl,
         notes: fieldRemarks,
-        diseaseId: diseaseResult.primaryDisease.id,
+        diseaseId: screening.primaryDisease.id,
+        health: {
+          scores: screening.organScores,
+          score: screening.overallHealthScore,
+          category: screening.category,
+          diseaseId: screening.primaryDisease.id,
+          diseaseName: screening.primaryDisease.commonName,
+        },
       },
     );
 
-    const trees = loadTrees();
-    const id = nextId(trees);
-    saveTrees([
-      ...trees,
-      {
-        id,
+    const candidates = treeIdResult.candidates.map((c) => ({
+      name: c.species.name,
+      confidence: c.confidence,
+    }));
+
+    try {
+      const created = await createTreeOnApi({
         species: chosenSpecies,
-        candidates: treeIdResult.candidates.map((c) => ({
-          name: c.species.name,
-          confidence: c.confidence,
-        })),
         lat: gps.lat,
         lng: gps.lng,
+        locationAccuracyM: gps.accuracy,
         zone,
-        scans: [scan],
-      },
-    ]);
-    navigate({ to: "/trees/$id", params: { id } });
+        candidates,
+        scan,
+      });
+      const savedScan = created.scans[created.scans.length - 1];
+      if (savedScan) {
+        try {
+          await uploadScanPhotos(created.id, savedScan.id, photoBlobs);
+        } catch {
+          // Tree record is saved even if a photo upload retry is needed later.
+        }
+      }
+      void navigate({ to: "/trees/$id", params: { id: created.id } });
+    } catch {
+      const trees = loadTrees();
+      const id = nextId(trees);
+      saveTrees([
+        ...trees,
+        {
+          id,
+          species: chosenSpecies,
+          candidates,
+          lat: gps.lat,
+          lng: gps.lng,
+          zone,
+          scans: [scan],
+        },
+      ]);
+      void navigate({ to: "/trees/$id", params: { id } });
+    }
   }
 
   return (
@@ -201,18 +298,33 @@ function Capture() {
               <div>
                 <h2 className="text-3xl font-display">{t.photographsHeading}</h2>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Tap each frame to capture or upload high-resolution field photos.
+                  Upload a photo from your device, or take one with the camera. Health scoring reads
+                  the leaf, bark, and crown images.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={handleQuickSampleLoad}
-                className="flex items-center gap-1.5 rounded border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/20 transition-colors"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                Load Sample Photos
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleQuickSampleLoad("healthy")}
+                  className="flex items-center gap-1.5 rounded border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/20 transition-colors"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Load healthy sample
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleQuickSampleLoad("stressed")}
+                  className="flex items-center gap-1.5 rounded border border-stressed/40 bg-stressed/10 px-3 py-1.5 text-xs font-medium text-stressed hover:bg-stressed/20 transition-colors"
+                >
+                  Load stressed sample
+                </button>
+              </div>
             </div>
+            {photoError && (
+              <p role="alert" className="mt-3 text-xs text-destructive">
+                {photoError}
+              </p>
+            )}
 
             <div className="mt-6 grid gap-4 sm:grid-cols-2">
               {CAPTURE_INPUTS.map((inp, i) => (
@@ -231,7 +343,7 @@ function Capture() {
                       className="absolute inset-6 border border-dashed border-foreground/20 rounded flex items-center justify-center text-muted-foreground/50 text-xs"
                       aria-hidden="true"
                     >
-                      {inp.required ? "Required Photo" : "Optional"}
+                      {inp.required ? "Upload photo" : "Optional upload"}
                     </span>
                   )}
                   <span className="relative rounded-sm bg-background/90 p-2 backdrop-blur-xs">
@@ -248,10 +360,12 @@ function Capture() {
                   </span>
                   <input
                     type="file"
-                    accept="image/*"
-                    capture="environment"
+                    accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,image/*"
                     className="sr-only"
-                    onChange={(e) => onFile(inp.key, e.target.files?.[0])}
+                    onChange={(e) => {
+                      void onFile(inp.key, e.target.files?.[0]);
+                      e.target.value = "";
+                    }}
                   />
                 </label>
               ))}
@@ -266,6 +380,7 @@ function Capture() {
               onChange={(v) => {
                 setGirth(v);
                 setAnalysed(false);
+                setDiseaseResult(null);
               }}
               error={girth !== "" && !(g > 0 && g < 2000) ? "Enter 1–2000 cm" : ""}
             />
@@ -275,6 +390,7 @@ function Capture() {
               onChange={(v) => {
                 setHeight(v);
                 setAnalysed(false);
+                setDiseaseResult(null);
               }}
               error={height !== "" && !(h > 0 && h < 80) ? "Enter 1–80 m" : ""}
             />
@@ -286,7 +402,7 @@ function Capture() {
                 onChange={(e) => setZone(e.target.value)}
                 className="mt-2 w-full rounded-sm border border-input bg-card px-3 py-3 text-sm font-medium"
               >
-                {ZONES.map((z) => (
+                {(campusMeta?.zones ?? ZONES).map((z) => (
                   <option key={z}>{z}</option>
                 ))}
               </select>
@@ -302,7 +418,7 @@ function Capture() {
               </p>
               <button
                 type="button"
-                onClick={locate}
+                onClick={() => locate()}
                 className="mt-2 text-xs text-primary underline underline-offset-4"
               >
                 Refresh GPS coordinates
@@ -328,6 +444,7 @@ function Capture() {
                     onClick={() => {
                       setSymptoms(on ? symptoms.filter((x) => x !== s.key) : [...symptoms, s.key]);
                       setAnalysed(false);
+                      setDiseaseResult(null);
                     }}
                     className={`rounded-full border px-4 py-2 text-xs font-medium transition-colors ${
                       on
@@ -419,11 +536,11 @@ function Capture() {
                 </ul>
 
                 <button
-                  disabled={!canAnalyse}
-                  onClick={() => setAnalysed(true)}
+                  disabled={!canAnalyse || analysing}
+                  onClick={() => void runAnalysis()}
                   className="w-full rounded-sm bg-primary px-6 py-3.5 text-sm font-semibold text-primary-foreground shadow-lift transition-all hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  {t.analyseButton}
+                  {analysing ? "Reading uploaded photos…" : t.analyseButton}
                 </button>
               </div>
             ) : (
@@ -517,29 +634,29 @@ function Capture() {
                         <span className="eyebrow text-muted-foreground">{t.healthScoreTitle}</span>
                         <div className="mt-1 flex items-baseline gap-3">
                           <span className="font-display text-7xl font-bold leading-none">
-                            {diseaseResult.overallHealthScore}
+                            {screening.overallHealthScore}
                           </span>
                           <span className="text-sm text-muted-foreground">/ 100</span>
                         </div>
                       </div>
-                      <HealthBadge cat={diseaseResult.category} />
+                      <HealthBadge cat={screening.category} />
                     </div>
 
                     {/* Detected Pathogen Card */}
                     <div className="rounded border bg-muted/30 p-3 text-xs space-y-1">
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-foreground">
-                          Pathology: {diseaseResult.primaryDisease.commonName}
+                          Pathology: {screening.primaryDisease.commonName}
                         </span>
                         <span className="rounded bg-primary/10 px-2 py-0.5 font-mono text-[10px] text-primary">
-                          {diseaseResult.primaryDisease.severityLevel}
+                          {screening.primaryDisease.severityLevel}
                         </span>
                       </div>
                       <p className="text-muted-foreground font-serif italic">
-                        {diseaseResult.primaryDisease.pathogen}
+                        {screening.primaryDisease.pathogen}
                       </p>
                       <p className="text-muted-foreground pt-1">
-                        {diseaseResult.primaryDisease.description}
+                        {screening.primaryDisease.description}
                       </p>
                     </div>
 
@@ -553,19 +670,19 @@ function Capture() {
                           <div className="h-2 flex-1 rounded-full bg-muted overflow-hidden">
                             <div
                               className={`h-full rounded-full transition-all ${
-                                diseaseResult.organScores[k] >= 80
+                                screening.organScores[k] >= 80
                                   ? "bg-healthy"
-                                  : diseaseResult.organScores[k] >= 60
+                                  : screening.organScores[k] >= 60
                                     ? "bg-watch"
-                                    : diseaseResult.organScores[k] >= 40
+                                    : screening.organScores[k] >= 40
                                       ? "bg-stressed"
                                       : "bg-critical"
                               }`}
-                              style={{ width: `${diseaseResult.organScores[k]}%` }}
+                              style={{ width: `${screening.organScores[k]}%` }}
                             />
                           </div>
                           <span className="w-8 text-right font-mono font-semibold">
-                            {diseaseResult.organScores[k]}
+                            {screening.organScores[k]}
                           </span>
                         </div>
                       ))}
@@ -575,11 +692,11 @@ function Capture() {
                     <div className="rounded-md border bg-background/50 p-4 space-y-2 text-xs">
                       <span className="eyebrow text-muted-foreground">{t.carePlanTitle}</span>
                       <ul className="list-disc space-y-1.5 pl-4 text-foreground">
-                        {diseaseResult.carePlan.map((step, idx) => (
+                        {screening.carePlan.map((step, idx) => (
                           <li
                             key={idx}
                             className={
-                              idx === 0 && diseaseResult.arboristFlagNeeded
+                              idx === 0 && screening.arboristFlagNeeded
                                 ? "font-bold text-critical"
                                 : ""
                             }
@@ -625,9 +742,9 @@ function Capture() {
                     </div>
                     <GradCamOverlay
                       imageSrc={photos.leafFront}
-                      points={diseaseResult.gradCamAttentionPoints}
-                      diseaseName={diseaseResult.primaryDisease.commonName}
-                      severity={diseaseResult.primaryDisease.severityLevel}
+                      points={screening.gradCamAttentionPoints}
+                      diseaseName={screening.primaryDisease.commonName}
+                      severity={screening.primaryDisease.severityLevel}
                     />
                   </div>
                 )}
