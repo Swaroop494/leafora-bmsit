@@ -4,7 +4,7 @@
 
 Leafora helps campus communities build a living record of their trees. Capture field observations, review health-screening results, explore tree records spatially, and estimate the ecosystem services provided by the campus canopy.
 
-> **Project status:** Leafora is currently a frontend prototype and demonstration application. The repository includes seeded sample records and browser-local persistence. Its identification and health-screening logic is deterministic demonstration logic—not a deployed or validated machine-learning service. See [Current capabilities and limitations](#current-capabilities-and-limitations) before using its results for operational decisions.
+> **Project status:** Leafora is a working full-stack prototype: a TanStack Start frontend backed by a FastAPI + PostGIS API with USN-based student accounts, shared tree records and photo uploads. Its identification and health-screening logic is deterministic demonstration logic—not a deployed or validated machine-learning service. See [Current capabilities and limitations](#current-capabilities-and-limitations) before using its results for operational decisions.
 
 **Built for:** campus sustainability teams, facilities and grounds staff, student researchers, and community tree stewards.
 
@@ -58,12 +58,30 @@ Trees provide shade, cooling, carbon storage, habitat, and other benefits, but t
 | `/` | Public | Product introduction and capture/map entry points |
 | `/method` | Public | Methodology, model concepts, and project approach |
 | `/roadmap` | Public | Feature showcase and future directions |
-| `/login` | Public | Sign in with BMSIT&M College ID (`1TD24CS097` format) |
-| `/register` | Public | Register a student account with College ID |
+| `/login` | Public | Students sign in with USN + date of birth + ID card number (see [Student sign-in](#student-sign-in)); staff/admins use a password |
+| `/register` | Public | Redirects to `/login`: the first student sign-in creates the account |
+| `/dashboard` | Authenticated | The student's trees, adoptions, scans, care log, and trees that need a visit |
 | `/capture` | Authenticated | Guided field capture and screening |
 | `/map` | Authenticated | Live Leaflet satellite/OSM campus map, layers, filters, and exports |
 | `/trees/:id` | Authenticated | Individual tree record, scan timeline, and stewardship |
 | `/admin/campus` | Admin only | Leaflet-Geoman campus geometry editor (boundary, buildings, zones) |
+
+### Student sign-in
+
+Students type their USN, pick their date of birth (Day / Month / Year) and enter their college ID card number. The first sign-in creates the account (`POST /auth/student-login`). **The date of birth and ID card number are recorded but not yet verified, and the USN format isn't enforced on this form, so any non-blank USN (up to 16 characters), any real date and any ID number are accepted.** Wire them to the college's records (or enable `REQUIRE_ROSTER`) before relying on them. Admin accounts can't use this route; they sign in with a password through "Staff or admin? Sign in with a password".
+
+### Student USN format
+
+Accounts are keyed by the student's University Seat Number. Staff sign-in and `POST /auth/register` enforce the format below; student sign-in currently doesn't. The rule lives in `src/lib/usn.ts` (frontend) and `server/app/usn.py` (API); both are tested against the same table of cases.
+
+| Part | Accepted values | Example |
+| --- | --- | --- |
+| College code | `1BY`, `1TD`, `1TE` | `1BY` |
+| Admission year | `24`, `25`, `26` | `24` |
+| Branch | `CS`/`CSE`, `IS`/`ISE`, `EC`/`ECE`, `EE`/`EEE`, `ET`/`ETE`/`TE`, `ME`/`MECH`, `CV`/`CIV`, `AI`/`AIML`, `AD`, `CB`/`CSBS`, `CD`, `CI`, `CY`, `IC` | `CS` |
+| Roll number | three digits `001`–`999`, or four digits `1000`–`1200` | `308` |
+
+Input is case-insensitive and spaces are ignored, so `1by24 ece1200` is stored as `1BY24ECE1200`. To add or remove a branch, edit both files and their tests.
 
 ## How it works
 
@@ -113,7 +131,7 @@ Tree dimensions and catalog wood-density values feed the app's allometric and de
 
 ## Architecture
 
-Leafora is a TypeScript React application using TanStack Start and file-based TanStack Router routes. The user interface and current domain calculations run in the browser. The server entry delegates requests to the TanStack Start server entry and normalizes selected server-rendering failures; it is not currently an application API or persistence backend.
+Leafora is a TypeScript React application using TanStack Start and file-based TanStack Router routes. The user interface and current domain calculations run in the browser. Persistence, auth and spatial queries live in a separate FastAPI service (`server/`) on PostgreSQL + PostGIS; in development Vite proxies `/api/*` to it so session cookies stay same-origin.
 
 ```mermaid
 flowchart TB
@@ -143,7 +161,8 @@ flowchart TB
 - **Shared UI:** `src/components/` contains product components and the `ui/` component library.
 - **Domain logic:** `src/lib/` contains tree types and catalog data, deterministic screening and identification, and ecosystem calculations.
 - **Client persistence:** tree inventory and related browser features use local storage; records do not synchronize between people or devices.
-- **Server runtime:** `src/server.ts` wraps the TanStack Start server entry and handles request errors. No application database, authentication service, or inference API is configured.
+- **Server runtime:** `src/server.ts` wraps the TanStack Start server entry; route guards verify the session against the API during SSR.
+- **API:** `server/app/routers/` holds `auth` (USN accounts, JWT cookies, rate limits), `trees` (records, scans, photos, adoption, care log), `me` (the dashboard's activity feed) and `campus` (GeoJSON features, admin editing). Schema changes go through Alembic migrations in `server/alembic/versions/`.
 
 ## Data model
 
@@ -296,26 +315,28 @@ The production build is generated by Vite and TanStack Start. Configure the depl
 
 ## Configuration
 
-There are no required environment variables or external API keys for the current local demo. The app uses sample campus records and browser APIs. If you add external services, document the required variables, where to obtain them, and safe secret-management practices here—never commit credentials.
+Copy `.env.example` to `.env`. It configures PostgreSQL/PostGIS, JWT signing (`JWT_SECRET`—generate a real one outside local development), cookie security, optional roster enforcement (`REQUIRE_ROSTER`), the demo student and first admin accounts, and the dev proxy target. No third-party API keys are required. Never commit `.env`.
 
 ## Testing and quality checks
 
 Run the available checks before submitting a change:
 
 ```bash
+pnpm typecheck
 pnpm lint
 pnpm test
 pnpm build
+docker compose exec api pytest
 ```
 
-The repository uses strict TypeScript settings, but `package.json` does not currently define a dedicated type-check command. A build may exercise relevant compilation checks; add or document a standalone type-check command if your contribution introduces one.
+Prettier accepts either line ending (`endOfLine: auto`), so a Windows checkout with `core.autocrlf=true` lints cleanly.
 
 ## Production-readiness checklist
 
 Leafora is not yet a multi-user commercial service. Before deploying it for real campus operations or offering it commercially, plan and implement the requirements appropriate to your deployment:
 
 - **Backend and persistence:** replace browser-only storage with an authenticated API and durable database, including backups, migrations, access control, and synchronization.
-- **Identity and authorization:** connect the sign-in screen to an identity provider; define roles for field users, reviewers, and administrators.
+- **Identity and authorization:** USN accounts with student and admin roles exist; connect them to the college's identity provider or turn on `REQUIRE_ROSTER` with an imported student roster before real use.
 - **Real model inference:** integrate versioned identification and health models, provide provenance and confidence handling, and evaluate them on representative local data.
 - **Human review and safety:** make arborist validation and escalation workflows explicit; do not treat automated screening as diagnosis or a hazard clearance.
 - **Privacy and consent:** define policies for location, photographs, voice recordings, retention, access, and deletion; obtain consent where required.
@@ -331,9 +352,9 @@ The interface includes ambitious AI and field-work workflows, but the implementa
 
 - **Identification is a simulation.** The current TreeID module uses catalog features and deterministic seed-based logic; it does not run a trained computer-vision model on uploaded image pixels.
 - **Health screening is rule-based demo logic.** Symptoms and deterministic sample selection drive disease labels, scores, and care suggestions. Grad-CAM-style points are generated illustrative coordinates, not model-derived explanations.
-- **No authentication backend is connected.** `/login` validates the shape of the entered values locally and displays a placeholder success message.
-- **Records are browser-local.** Inventory and related state use localStorage and are not shared across browsers, users, or devices. Clearing site data can remove them.
-- **Uploaded media is not uploaded to a server.** Local object URLs used for photos and voice recordings are not durable media storage and may not remain usable after a reload.
+- **Saving needs the API.** Trees, scans, adoptions and care logs are stored in PostGIS through the FastAPI backend. The browser keeps a read cache for faster loads; when the API is unreachable, saves fail with a visible error instead of being kept locally.
+- **Photos are stored on the API server's disk** (`MEDIA_ROOT`), not in object storage. Voice notes stay in the browser and are not uploaded.
+- **Phenology observations and language choice are browser-local.**
 - **Offline/PWA synchronization is not implemented.** The roadmap presents offline sync as a future/demo capability; there is no configured service worker and sync backend in this project.
 - **Location fallback is simulated.** When device GPS is unavailable or outside the configured campus bounds, capture uses an approximate random coordinate within those bounds.
 - **Map and metrics are illustrative.** Campus bounds, sample tree locations, hazard/cooling/biodiversity indicators, and ecosystem estimates require field verification and domain validation.
