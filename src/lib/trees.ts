@@ -373,6 +373,16 @@ export async function adoptTreeOnApi(treeId: string, stewardName: string): Promi
   return updated;
 }
 
+export async function releaseAdoptionOnApi(treeId: string): Promise<Tree> {
+  const res = await apiFetch(`/trees/${encodeURIComponent(treeId)}/adopt`, { method: "DELETE" });
+  if (!res.ok) {
+    throw new Error(`Failed to release adoption (${res.status})`);
+  }
+  const updated = (await res.json()) as Tree;
+  saveTrees(loadTrees().map((t) => (t.id === updated.id ? updated : t)));
+  return updated;
+}
+
 export async function addStewardshipOnApi(
   treeId: string,
   entry: Omit<StewardshipEntry, "id">,

@@ -14,6 +14,7 @@ export interface TranslationDictionary {
   navRoadmap: string;
   navMethod: string;
   navSignIn: string;
+  navDashboard: string;
 
   // Capture
   photographsHeading: string;
@@ -52,6 +53,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDictionary> = {
     appName: "Leafora",
     campusSubtitle: "Campus Tree Health Inventory & Geo-Tagging Log",
     tagline: "Mapping, monitoring and protecting our green infrastructure with AI.",
+    navDashboard: "My trees",
     navCapture: "Capture",
     navMap: "Campus Map",
     navRoadmap: "Feature Hub",
@@ -91,6 +93,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDictionary> = {
     appName: "ಲೀಫೋರಾ (Leafora)",
     campusSubtitle: "ಕ್ಯಾಂಪಸ್ ಮರಗಳ ಆರೋಗ್ಯ ತಪಾಸಣೆ ಮತ್ತು ಜಿಯೋ-ಟ್ಯಾಗಿಂಗ್ ದಾಖಲೆ",
     tagline: "ಕೃತಕ ಬುದ್ಧಿಮತ್ತೆಯೊಂದಿಗೆ ನಮ್ಮ ಹಸಿರು ಪರಿಸರವನ್ನು ನಕ್ಷೆ ಮಾಡಿ ರಕ್ಷಿಸುವುದು.",
+    navDashboard: "ನನ್ನ ಮರಗಳು",
     navCapture: "ಛಾಯಾಚಿತ್ರ ಸೆರೆಹಿಡಿಯಿರಿ",
     navMap: "ಕ್ಯಾಂಪಸ್ ನಕ್ಷೆ",
     navRoadmap: "ವೈಶಿಷ್ಟ್ಯಗಳು",
@@ -130,6 +133,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationDictionary> = {
     appName: "लीफोरा (Leafora)",
     campusSubtitle: "परिसर वृक्ष स्वास्थ्य सूची और भू-टैगिंग लॉग",
     tagline: "एआई के साथ हमारे हरित बुनियादी ढांचे का मानचित्रण और संरक्षण।",
+    navDashboard: "मेरे पेड़",
     navCapture: "तस्वीर लें",
     navMap: "परिसर मानचित्र",
     navRoadmap: "सुविधाएं",
