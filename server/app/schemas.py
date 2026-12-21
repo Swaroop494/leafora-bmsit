@@ -1,20 +1,24 @@
 from __future__ import annotations
 
-import re
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-COLLEGE_ID_PATTERN = re.compile(r"^1TD\d{2}[A-Z]{2}\d{3}$")
+from app.usn import USN_HINT, USN_PATTERN, normalize_usn
+
+# Kept under its original name: the identifier stored in `college_id` is the student's USN.
+COLLEGE_ID_PATTERN = USN_PATTERN
 
 
 def normalize_college_id(value: str) -> str:
-    cleaned = value.strip().upper()
-    if not COLLEGE_ID_PATTERN.match(cleaned):
+    cleaned = normalize_usn(value)
+    if not COLLEGE_ID_PATTERN.fullmatch(cleaned):
         raise ValueError(
-            "Invalid College ID format. Expected format like 1TD24CS097 (^1TD\\d{2}[A-Z]{2}\\d{3}$)."
+            "Invalid USN. Use the format "
+            f"{USN_HINT}: college code 1BY/1TD/1TE, year 24-26, a BMSIT&M branch code, "
+            "and a roll number from 001 to 1200."
         )
     return cleaned
 
@@ -22,7 +26,7 @@ def normalize_college_id(value: str) -> str:
 class RegisterRequest(BaseModel):
     college_id: str = Field(..., min_length=1, max_length=16)
     name: str = Field(..., min_length=2, max_length=120)
-    password: str | None = Field(default=None, min_length=8, max_length=128)
+    password: str = Field(..., min_length=8, max_length=128)
     email: EmailStr | None = None
 
     @field_validator("college_id")
@@ -48,12 +52,39 @@ class RegisterRequest(BaseModel):
 
 class LoginRequest(BaseModel):
     college_id: str = Field(..., min_length=1, max_length=16)
-    password: str | None = Field(default=None, max_length=128)
+    password: str = Field(..., min_length=1, max_length=128)
 
     @field_validator("college_id")
     @classmethod
     def check_college_id(cls, v: str) -> str:
         return normalize_college_id(v)
+
+
+class StudentLoginRequest(BaseModel):
+    """Student sign-in. Nothing is verified yet: any non-blank USN and ID, and any date, pass."""
+
+    college_id: str = Field(..., min_length=1, max_length=64)
+    date_of_birth: date
+    id_card_number: str = Field(..., min_length=1, max_length=32)
+
+    @field_validator("college_id")
+    @classmethod
+    def check_college_id(cls, v: str) -> str:
+        cleaned = normalize_usn(v)
+        if not cleaned:
+            raise ValueError("Enter your USN.")
+        # users.college_id is String(16).
+        if len(cleaned) > 16:
+            raise ValueError("USN is too long (16 characters at most).")
+        return cleaned
+
+    @field_validator("id_card_number")
+    @classmethod
+    def check_id_card(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Enter your ID card number.")
+        return cleaned
 
 
 class UserResponse(BaseModel):

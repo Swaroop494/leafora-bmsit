@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 from geoalchemy2 import Geography
-from sqlalchemy import DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Date, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -70,6 +70,9 @@ class User(Base):
         DateTime(timezone=True), default=utcnow, nullable=False
     )
     last_login: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Captured at student sign-in. Not verified yet: any value is accepted for now.
+    date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
+    id_card_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class AllowedStudent(Base):
@@ -120,6 +123,9 @@ class Tree(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     adopted_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    adopted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     adoption_date: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -134,6 +140,7 @@ class Tree(Base):
 
     __table_args__ = (
         Index("idx_trees_location", "location", postgresql_using="gist"),
+        Index("idx_trees_adopted_by_user_id", "adopted_by_user_id"),
     )
 
 
