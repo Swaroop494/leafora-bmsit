@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
+import { Reveal } from "@/components/Reveal";
 import { PageHead } from "@/components/SiteNav";
 import { EcosystemCalculatorModal } from "@/components/EcosystemCalculatorModal";
 import { NativePlantingAdvisorModal } from "@/components/NativePlantingAdvisorModal";
@@ -171,41 +172,38 @@ function RoadmapPage() {
   return (
     <div>
       <PageHead
-        eyebrow="Comprehensive System Architecture"
+        eyebrow="Feature hub"
         title="Features beyond a simple inventory."
         intro="Hazard Risk Index flags trees for qualified review; QR tags give each tree a lasting identity; TreeID and Plant-Health-Monitoring provide explainable AI diagnostics; multilingual support and voice notes widen participation."
       />
 
-      <div className="mx-auto max-w-7xl px-5 md:px-10 pb-28">
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="sheet">
+        <Reveal className="shell grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {features.map((f) => {
             const Icon = f.icon;
             return (
               <div
                 key={f.num}
-                className="flex flex-col justify-between rounded-lg border bg-card p-6 shadow-xs transition-all hover:shadow-md hover:border-primary/50"
+                className="reveal flex flex-col justify-between rounded-lg border bg-card p-6 transition-[box-shadow,border-color] duration-500 hover:border-foreground/25 hover:shadow-lift"
               >
                 <div>
                   <div className="flex items-center justify-between">
-                    <span className="font-mono text-xs font-bold text-primary">{f.num}</span>
-                    <span className="rounded bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground uppercase">
-                      {f.tag}
+                    <span className="grid size-11 place-items-center rounded-full bg-accent text-primary">
+                      <Icon className="size-5" aria-hidden="true" />
                     </span>
+                    <span className="text-sm text-muted-foreground">{f.tag}</span>
                   </div>
-                  <div className="mt-4 flex items-center gap-3">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primary/10 text-primary">
-                      <Icon className="h-5 w-5" />
-                    </div>
-                    <h3 className="text-xl font-bold font-display">{f.title}</h3>
-                  </div>
-                  <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{f.desc}</p>
+                  <h3 className="mt-6 text-2xl leading-tight">{f.title}</h3>
+                  <p className="mt-2.5 text-[0.9375rem] leading-relaxed text-muted-foreground">
+                    {f.desc}
+                  </p>
                 </div>
 
                 <div className="mt-6 border-t pt-4">
                   {f.link ? (
                     <Link
                       to={f.link}
-                      className="flex items-center justify-between text-xs font-semibold text-primary hover:underline"
+                      className="flex items-center justify-between text-sm font-semibold text-primary hover:underline"
                     >
                       <span>{f.actionLabel}</span>
                       <ArrowRight className="h-3.5 w-3.5" />
@@ -214,7 +212,7 @@ function RoadmapPage() {
                     <button
                       type="button"
                       onClick={f.onAction}
-                      className="flex w-full items-center justify-between text-xs font-semibold text-primary hover:underline text-left"
+                      className="flex w-full items-center justify-between text-sm font-semibold text-primary hover:underline text-left"
                     >
                       <span>{f.actionLabel}</span>
                       <ArrowRight className="h-3.5 w-3.5" />
@@ -224,7 +222,7 @@ function RoadmapPage() {
               </div>
             );
           })}
-        </div>
+        </Reveal>
       </div>
 
       {/* Feature Modals */}
