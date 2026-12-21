@@ -14,6 +14,23 @@ gsap.registerPlugin(ScrollTrigger);
 export function SmoothScroll() {
   const router = useRouter();
 
+  // Data that arrives late changes the page height, which moves every scroll trigger.
+  useEffect(() => {
+    let height = 0;
+    const refresh = gsap.delayedCall(0.2, () => ScrollTrigger.refresh()).pause();
+    const ro = new ResizeObserver(() => {
+      const next = document.body.scrollHeight;
+      if (Math.abs(next - height) < 2) return;
+      height = next;
+      refresh.restart(true);
+    });
+    ro.observe(document.body);
+    return () => {
+      ro.disconnect();
+      refresh.kill();
+    };
+  }, []);
+
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 

@@ -1,14 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useGSAP } from "@gsap/react";
+import gsap from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { useRef, type ReactNode } from "react";
 
-const useIsoLayoutEffect = typeof document !== "undefined" ? useLayoutEffect : useEffect;
+gsap.registerPlugin(useGSAP, ScrollTrigger);
 
-function isInView(el: HTMLElement) {
-  const rect = el.getBoundingClientRect();
-  const viewH = window.innerHeight || document.documentElement.clientHeight;
-  return rect.bottom > 0 && rect.top < viewH * 0.98 && rect.width + rect.height > 0;
-}
+// Set once the first page has loaded. Server-rendered content that is already on screen must not
+// blink out and back in, so only later screens animate their first screenful.
+let hydrated = false;
 
-/** Scroll reveal: children marked .reveal fade/rise in once the block is on screen. */
+/**
+ * Scroll reveal: children marked `.reveal` rise in, staggered, as they come on screen. They are
+ * hidden only by GSAP, so content is never lost if scripts don't run.
+ */
 export function Reveal({
   children,
   className = "",
@@ -20,60 +24,34 @@ export function Reveal({
 }) {
   const ref = useRef<HTMLElement>(null);
 
-  useIsoLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-
-    const items = Array.from(el.querySelectorAll<HTMLElement>(".reveal"));
-    if (items.length === 0) return;
-
-    let played = false;
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    const play = () => {
-      if (played) return;
-      played = true;
-      items.forEach((item, index) => {
-        item.style.transitionDelay = reduced ? "0ms" : `${index * 70}ms`;
-        item.classList.add("is-shown");
+  useGSAP(
+    () => {
+      const firstLoad = !hydrated;
+      setTimeout(() => (hydrated = true), 0);
+      gsap.matchMedia().add("(prefers-reduced-motion: no-preference)", () => {
+        const items = gsap.utils
+          .toArray<HTMLElement>(".reveal", ref.current)
+          .filter((el) => !firstLoad || el.getBoundingClientRect().top > window.innerHeight);
+        if (items.length === 0) return;
+        gsap.set(items, { y: 36, autoAlpha: 0 });
+        ScrollTrigger.batch(items, {
+          start: "top 92%",
+          once: true,
+          onEnter: (batch) =>
+            gsap.to(batch, {
+              y: 0,
+              autoAlpha: 1,
+              duration: 1,
+              ease: "expo.out",
+              stagger: 0.07,
+              // Leaves no transform behind: it would trap fixed dialogs and sticky panels.
+              clearProps: "transform,opacity,visibility",
+            }),
+        });
       });
-    };
-
-    // Observe after layout. A missed first callback used to leave the page at
-    // opacity: 0 until a tab switch delivered a new intersection entry.
-    if (isInView(el)) play();
-
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting || entry.intersectionRatio > 0)) {
-          play();
-          io.disconnect();
-        }
-      },
-      { threshold: [0, 0.01] },
-    );
-    io.observe(el);
-
-    const ro = new ResizeObserver(() => {
-      if (!isInView(el)) return;
-      play();
-      ro.disconnect();
-      io.disconnect();
-    });
-    ro.observe(el);
-
-    const onVisible = () => {
-      if (document.visibilityState !== "visible" || !isInView(el)) return;
-      play();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-
-    return () => {
-      io.disconnect();
-      ro.disconnect();
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, []);
+    },
+    { scope: ref },
+  );
 
   return (
     <Tag ref={ref as never} className={className}>

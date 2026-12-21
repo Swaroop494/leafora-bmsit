@@ -14,15 +14,17 @@ import type { ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { describeThrown } from "../lib/error-utils";
 import { SiteFooter, SiteNav } from "../components/SiteNav";
+import { Backdrop } from "../components/scene/Backdrop";
 import { SmoothScroll } from "../components/SmoothScroll";
 import { AuthProvider } from "../lib/auth-context";
+import { Toaster } from "../components/ui/sonner";
 
 function NotFoundComponent() {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
-      <div className="max-w-md text-center">
-        <h1 className="text-7xl font-bold text-foreground">404</h1>
-        <h2 className="mt-4 text-xl font-semibold text-foreground">Page not found</h2>
+    <div className="flex min-h-svh items-center justify-center px-4">
+      <div className="max-w-md rounded-lg bg-card px-8 py-12 text-center shadow-lift">
+        <h1 className="text-7xl text-foreground">404</h1>
+        <h2 className="mt-4 text-2xl text-foreground">Page not found</h2>
         <p className="mt-2 text-sm text-muted-foreground">
           The page you're looking for doesn't exist or has been moved.
         </p>
@@ -44,11 +46,9 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
   const router = useRouter();
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
-      <div className="max-w-md text-center">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          This page didn't load
-        </h1>
+    <div className="flex min-h-svh items-center justify-center px-4">
+      <div className="max-w-md rounded-lg bg-card px-8 py-12 text-center shadow-lift">
+        <h1 className="text-3xl text-foreground">This page didn't load</h1>
         <p className="mt-2 text-sm text-muted-foreground">
           Something went wrong on our end. You can try refreshing or head back home.
         </p>
@@ -76,7 +76,6 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   head: () => ({
-    // Replace these placeholders with the app's name and description when first building the app.
     // Each content route, / included, must still set its own head(). Never add og:image or
     // twitter:image here: every page without its own would inherit the root's preview image.
     meta: [
@@ -104,7 +103,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {
         rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@300..700&family=Geist+Mono:wght@400;500&display=swap",
+        href: "https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Barlow:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap",
       },
     ],
   }),
@@ -130,20 +129,29 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  // The landing hero runs full-bleed beneath the floating nav; other pages clear it.
-  const isLanding = pathname === "/";
+  // The page actually on screen. `location` already points at the next page while it loads, and
+  // keying on that would remount the old page just before it leaves.
+  const page = useRouterState({ select: (s) => s.matches.at(-1)?.pathname ?? s.location.pathname });
+  const isLoading = useRouterState({ select: (s) => s.isLoading });
 
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
+        <Backdrop />
         <SmoothScroll />
+        {isLoading && (
+          <div
+            aria-hidden="true"
+            className="route-progress fixed inset-x-0 top-0 z-[60] h-0.5 bg-white shadow-[0_0_10px_white]"
+          />
+        )}
         <SiteNav />
         {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-        <main key={pathname} className={`page-enter ${isLanding ? "" : "pt-24 md:pt-28"}`}>
+        <main key={page}>
           <Outlet />
         </main>
-        <SiteFooter />
+        {page !== "/login" && <SiteFooter />}
+        <Toaster position="bottom-center" closeButton />
       </AuthProvider>
     </QueryClientProvider>
   );
