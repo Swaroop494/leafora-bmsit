@@ -3,13 +3,17 @@ import { fetchTreesFromApi, loadTrees, saveTrees, type Tree } from "./trees";
 
 export function useTrees() {
   const [trees, setTrees] = useState<Tree[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
       const fresh = await fetchTreesFromApi();
       setTrees(fresh);
+      setError(null);
     } catch {
-      setTrees(loadTrees());
+      const cached = loadTrees();
+      setTrees(cached);
+      setError(cached.length === 0 ? "Could not load campus trees. Please try again." : null);
     }
   }, []);
 
@@ -24,5 +28,5 @@ export function useTrees() {
   }, [reload]);
 
   const update = useCallback((fn: (t: Tree[]) => Tree[]) => saveTrees(fn(loadTrees())), []);
-  return { trees, update, reload };
+  return { trees, error, update, reload };
 }

@@ -390,7 +390,19 @@ export async function addStewardshipOnApi(
 }
 
 export function latest(t: Tree): Scan {
-  return t.scans[t.scans.length - 1]!;
+  const scan = t.scans[t.scans.length - 1];
+  if (scan) return scan;
+  return {
+    id: `${t.id}-empty`,
+    date: new Date().toISOString(),
+    girthCm: 0,
+    heightM: 0,
+    symptoms: [],
+    scores: { leaf: 0, trunk: 0, crown: 0, site: 0 },
+    score: 0,
+    category: "Critical",
+    photos: [],
+  };
 }
 
 export function nextId(trees: Tree[]) {

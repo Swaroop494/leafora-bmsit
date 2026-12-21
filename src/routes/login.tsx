@@ -1,13 +1,33 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { createFileRoute, Link, redirect } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
-import { ApiError, COLLEGE_ID_HINT, loginSchema, type LoginFormValues } from "@/lib/auth";
+import {
+  ApiError,
+  COLLEGE_ID_HINT,
+  fetchCurrentUser,
+  loginSchema,
+  safeInternalRedirect,
+  type LoginFormValues,
+} from "@/lib/auth";
+import { getServerSessionFn } from "@/lib/auth-server";
 import { useAuth } from "@/lib/auth-context";
+
+const LAST_COLLEGE_ID_KEY = "leafora:last-college-id";
 
 export const Route = createFileRoute("/login")({
   validateSearch: (search: Record<string, unknown>): { redirect?: string } =>
     typeof search["redirect"] === "string" ? { redirect: search["redirect"] } : {},
+  beforeLoad: async ({ search }) => {
+    const user =
+      typeof window === "undefined" ? await getServerSessionFn() : await fetchCurrentUser();
+    if (user) {
+      throw redirect({
+        href: safeInternalRedirect(search.redirect, "/"),
+        replace: true,
+      });
+    }
+  },
   head: () => ({
     meta: [
       { title: "Sign in — Leafora" },
@@ -23,29 +43,34 @@ export const Route = createFileRoute("/login")({
 
 function Login() {
   const { login } = useAuth();
-  const navigate = useNavigate();
   const { redirect: redirectTo } = Route.useSearch();
-  const [show, setShow] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const redirectedRef = useRef(false);
+  const nextPath = safeInternalRedirect(redirectTo, "/");
 
   const {
     register,
     handleSubmit,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { college_id: "", password: "" },
+    defaultValues: { college_id: "" },
   });
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem(LAST_COLLEGE_ID_KEY);
+    if (saved) setValue("college_id", saved);
+  }, [setValue]);
 
   const onSubmit = handleSubmit(async (values) => {
     setServerError(null);
     try {
-      await login({ college_id: values.college_id, password: values.password });
-      const target =
-        redirectTo && redirectTo.startsWith("/") && !redirectTo.startsWith("//")
-          ? redirectTo
-          : "/map";
-      await navigate({ to: target as "/map" });
+      const user = await login({ college_id: values.college_id });
+      window.localStorage.setItem(LAST_COLLEGE_ID_KEY, user.college_id);
+      if (redirectedRef.current) return;
+      redirectedRef.current = true;
+      window.location.replace(nextPath);
     } catch (err) {
       if (err instanceof ApiError) {
         setServerError(err.message);
@@ -61,7 +86,7 @@ function Login() {
         <p className="eyebrow text-primary">Field log access</p>
         <h1 className="mt-4 text-6xl leading-[0.95]">Welcome back to the canopy.</h1>
         <p className="mt-6 max-w-md text-sm leading-relaxed text-muted-foreground">
-          Use your BMSIT&amp;M College ID (for example{" "}
+          Enter your BMSIT&amp;M College ID (for example{" "}
           <span className="font-mono font-medium text-foreground">{COLLEGE_ID_HINT}</span>) to
           record tree scans, inspect the campus map, and adopt campus trees.
         </p>
@@ -78,6 +103,7 @@ function Login() {
             type="text"
             autoComplete="username"
             autoCapitalize="characters"
+            autoFocus
             placeholder={COLLEGE_ID_HINT}
             aria-invalid={!!errors.college_id}
             {...register("college_id")}
@@ -90,31 +116,6 @@ function Login() {
           </span>
           {errors.college_id && (
             <span className="mt-1 block text-xs text-destructive">{errors.college_id.message}</span>
-          )}
-        </label>
-
-        <label className="block">
-          <span className="eyebrow text-muted-foreground">Password</span>
-          <div className="relative mt-2">
-            <input
-              type={show ? "text" : "password"}
-              autoComplete="current-password"
-              aria-invalid={!!errors.password}
-              {...register("password")}
-              className={`w-full rounded-sm border bg-background px-3 py-3 pr-16 ${
-                errors.password ? "border-destructive" : "border-input"
-              }`}
-            />
-            <button
-              type="button"
-              onClick={() => setShow(!show)}
-              className="eyebrow absolute right-3 top-3.5 text-muted-foreground hover:text-foreground"
-            >
-              {show ? "Hide" : "Show"}
-            </button>
-          </div>
-          {errors.password && (
-            <span className="mt-1 block text-xs text-destructive">{errors.password.message}</span>
           )}
         </label>
 

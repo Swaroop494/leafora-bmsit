@@ -19,6 +19,7 @@ export default defineConfig({
     ...(enableHttps ? [basicSsl()] : []),
   ],
   server: {
+    host: true,
     proxy: {
       "/api": {
         target: apiTarget,

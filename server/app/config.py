@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 7
 
-    cookie_secure: bool = True
+    cookie_secure: bool = False
     cookie_samesite: str = "lax"
     access_cookie_name: str = "leafora_access"
     refresh_cookie_name: str = "leafora_refresh"

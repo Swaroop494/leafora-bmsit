@@ -123,6 +123,26 @@ describe("Image-based tree health scoring", () => {
       "leafSpot",
     );
   });
+
+  it("does not treat an underexposed leaf photo as dead tissue", () => {
+    const dark = ratios({ dark: 0.91, other: 0.09 });
+    expect(leafScoreFromRatios(dark)).toBe(62);
+    expect(inferSymptomsFromSignals({ leaf: dark })).not.toContain("leafSpot");
+    expect(inferSymptomsFromSignals({ leaf: dark })).not.toContain("yellowing");
+  });
+
+  it("uses selected field indicators when photos look healthy", () => {
+    const healthyPhotos = {
+      leaf: ratios({ green: 0.74, other: 0.26 }),
+      bark: ratios({ brown: 0.68, other: 0.32 }),
+      crown: ratios({ green: 0.66, other: 0.34 }),
+    };
+    const withSpots = scoreHealthFromSignals(healthyPhotos, ["leafSpot"]);
+    expect(withSpots.primaryDisease.id).toBe("earlyLeafSpot");
+    expect(withSpots.overallHealthScore).toBeLessThan(
+      scoreHealthFromSignals(healthyPhotos).overallHealthScore,
+    );
+  });
 });
 
 describe("Plant-Health-Monitoring (CodeByPinar) & Grad-CAM", () => {

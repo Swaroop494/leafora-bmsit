@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { ApiError, COLLEGE_ID_HINT, registerSchema, type RegisterFormValues } from "@/lib/auth";
@@ -24,8 +24,6 @@ export const Route = createFileRoute("/register")({
 
 function RegisterPage() {
   const { register: registerAccount } = useAuth();
-  const navigate = useNavigate();
-  const [show, setShow] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
 
   const {
@@ -38,8 +36,6 @@ function RegisterPage() {
       college_id: "",
       name: "",
       email: "",
-      password: "",
-      confirmPassword: "",
     },
   });
 
@@ -50,9 +46,8 @@ function RegisterPage() {
         college_id: values.college_id,
         name: values.name,
         email: values.email,
-        password: values.password,
       });
-      await navigate({ to: "/map" });
+      window.location.replace("/");
     } catch (err) {
       if (err instanceof ApiError) {
         setServerError(err.message);
@@ -69,8 +64,8 @@ function RegisterPage() {
         <h1 className="mt-4 text-6xl leading-[0.95]">Join the BMSIT&amp;M tree survey.</h1>
         <p className="mt-6 max-w-md text-sm leading-relaxed text-muted-foreground">
           Register with your BMSIT&amp;M College ID (format:{" "}
-          <span className="font-mono font-medium text-foreground">{COLLEGE_ID_HINT}</span>). Your ID
-          is normalized to uppercase and secures your field logs and tree adoptions.
+          <span className="font-mono font-medium text-foreground">{COLLEGE_ID_HINT}</span>) and your
+          name. After that, you can sign in with your College ID alone.
         </p>
       </div>
 
@@ -131,49 +126,6 @@ function RegisterPage() {
           />
           {errors.email && (
             <span className="mt-1 block text-xs text-destructive">{errors.email.message}</span>
-          )}
-        </label>
-
-        <label className="block">
-          <span className="eyebrow text-muted-foreground">Password</span>
-          <div className="relative mt-2">
-            <input
-              type={show ? "text" : "password"}
-              autoComplete="new-password"
-              aria-invalid={!!errors.password}
-              {...register("password")}
-              className={`w-full rounded-sm border bg-background px-3 py-3 pr-16 ${
-                errors.password ? "border-destructive" : "border-input"
-              }`}
-            />
-            <button
-              type="button"
-              onClick={() => setShow(!show)}
-              className="eyebrow absolute right-3 top-3.5 text-muted-foreground hover:text-foreground"
-            >
-              {show ? "Hide" : "Show"}
-            </button>
-          </div>
-          {errors.password && (
-            <span className="mt-1 block text-xs text-destructive">{errors.password.message}</span>
-          )}
-        </label>
-
-        <label className="block">
-          <span className="eyebrow text-muted-foreground">Confirm Password</span>
-          <input
-            type={show ? "text" : "password"}
-            autoComplete="new-password"
-            aria-invalid={!!errors.confirmPassword}
-            {...register("confirmPassword")}
-            className={`mt-2 w-full rounded-sm border bg-background px-3 py-3 ${
-              errors.confirmPassword ? "border-destructive" : "border-input"
-            }`}
-          />
-          {errors.confirmPassword && (
-            <span className="mt-1 block text-xs text-destructive">
-              {errors.confirmPassword.message}
-            </span>
           )}
         </label>
 

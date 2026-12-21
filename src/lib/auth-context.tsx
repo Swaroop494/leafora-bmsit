@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import {
+  ApiError,
   fetchCurrentUser,
   loginWithCollegeId,
   logoutSession,
@@ -11,11 +12,10 @@ interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
   refreshUser: () => Promise<AuthUser | null>;
-  login: (input: { college_id: string; password: string }) => Promise<AuthUser>;
+  login: (input: { college_id: string }) => Promise<AuthUser>;
   register: (input: {
     college_id: string;
     name: string;
-    password: string;
     email?: string | undefined;
   }) => Promise<AuthUser>;
   logout: () => Promise<void>;
@@ -44,22 +44,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void refreshUser();
   }, [refreshUser]);
 
-  const login = useCallback(async (input: { college_id: string; password: string }) => {
-    const u = await loginWithCollegeId(input);
-    setUser(u);
-    return u;
+  const login = useCallback(async (input: { college_id: string }) => {
+    await loginWithCollegeId(input);
+    const session = await fetchCurrentUser();
+    if (!session) {
+      setUser(null);
+      throw new ApiError(
+        401,
+        "Signed in, but this browser did not keep the session. Allow cookies for this site and try again.",
+      );
+    }
+    setUser(session);
+    return session;
   }, []);
 
   const register = useCallback(
-    async (input: {
-      college_id: string;
-      name: string;
-      password: string;
-      email?: string | undefined;
-    }) => {
-      const u = await registerWithCollegeId(input);
-      setUser(u);
-      return u;
+    async (input: { college_id: string; name: string; email?: string | undefined }) => {
+      await registerWithCollegeId(input);
+      const session = await fetchCurrentUser();
+      if (!session) {
+        setUser(null);
+        throw new ApiError(
+          401,
+          "Account created, but this browser did not keep the session. Allow cookies for this site and sign in.",
+        );
+      }
+      setUser(session);
+      return session;
     },
     [],
   );

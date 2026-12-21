@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
@@ -19,7 +20,6 @@ from app.security import (
     hash_password,
     revoke_token,
     set_auth_cookies,
-    verify_password,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -28,9 +28,6 @@ LOGIN_LIMIT = 5
 LOGIN_WINDOW_SECONDS = 15 * 60
 REGISTER_LIMIT = 10
 REGISTER_WINDOW_SECONDS = 15 * 60
-
-# Precomputed dummy hash to mitigate timing differences when a College ID does not exist.
-_DUMMY_HASH = hash_password("leafora-dummy-timing-shield")
 
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -72,7 +69,7 @@ def register(
         college_id=payload.college_id,
         name=payload.name,
         email=str(payload.email) if payload.email else None,
-        password_hash=hash_password(payload.password),
+        password_hash=hash_password(payload.password or secrets.token_urlsafe(24)),
         role=UserRole.student,
         created_at=now,
         last_login=now,
@@ -108,22 +105,17 @@ def login(
             headers={"Retry-After": str(retry_after)},
         )
 
-    rate_limiter.record(ip_key)
-    rate_limiter.record(cid_key)
-
     user = db.scalar(select(User).where(User.college_id == payload.college_id))
     if not user:
-        verify_password(payload.password, _DUMMY_HASH)
+        rate_limiter.record(ip_key)
+        rate_limiter.record(cid_key)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid College ID or password.",
+            detail="This College ID is not registered. Register first, then sign in.",
         )
 
-    if not verify_password(payload.password, user.password_hash):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid College ID or password.",
-        )
+    rate_limiter.clear_key(ip_key)
+    rate_limiter.clear_key(cid_key)
 
     user.last_login = utcnow()
     db.commit()

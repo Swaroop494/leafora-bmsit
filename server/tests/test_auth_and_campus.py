@@ -43,7 +43,7 @@ def test_register_login_refresh_logout_flow(client: TestClient) -> None:
     reg = client.post(
         "/auth/register",
         json={
-            "college_id": "1td24cs097",
+            "college_id": "1td94cs097",
             "name": "Aarav Sharma",
             "password": "Password123!",
             "email": "aarav@bmsit.in",
@@ -51,7 +51,7 @@ def test_register_login_refresh_logout_flow(client: TestClient) -> None:
     )
     assert reg.status_code == 201, reg.text
     body = reg.json()
-    assert body["college_id"] == "1TD24CS097"
+    assert body["college_id"] == "1TD94CS097"
     assert body["role"] == "student"
     assert settings.access_cookie_name in client.cookies
     assert settings.refresh_cookie_name in client.cookies
@@ -60,7 +60,7 @@ def test_register_login_refresh_logout_flow(client: TestClient) -> None:
     dup = client.post(
         "/auth/register",
         json={
-            "college_id": "1TD24CS097",
+            "college_id": "1TD94CS097",
             "name": "Duplicate User",
             "password": "Password123!",
         },
@@ -70,12 +70,12 @@ def test_register_login_refresh_logout_flow(client: TestClient) -> None:
     # /auth/me works with access cookie
     me = client.get("/auth/me")
     assert me.status_code == 200
-    assert me.json()["college_id"] == "1TD24CS097"
+    assert me.json()["college_id"] == "1TD94CS097"
 
     # Refresh rotates tokens and keeps session active
     ref = client.post("/auth/refresh")
     assert ref.status_code == 200
-    assert ref.json()["college_id"] == "1TD24CS097"
+    assert ref.json()["college_id"] == "1TD94CS097"
 
     # Logout clears session and invalidates refresh token
     old_refresh = client.cookies.get(settings.refresh_cookie_name)
@@ -92,51 +92,64 @@ def test_register_login_refresh_logout_flow(client: TestClient) -> None:
     # Login with valid credentials works
     login_ok = client.post(
         "/auth/login",
-        json={"college_id": "1td24cs097", "password": "Password123!"},
+        json={"college_id": "1td94cs097"},
     )
     assert login_ok.status_code == 200
-    assert login_ok.json()["college_id"] == "1TD24CS097"
+    assert login_ok.json()["college_id"] == "1TD94CS097"
     assert client.get("/auth/me").status_code == 200
 
 
-def test_login_errors_do_not_reveal_user_existence(client: TestClient) -> None:
+def test_login_with_college_id_only(client: TestClient) -> None:
     client.post(
         "/auth/register",
         json={
             "college_id": "1TD23IS045",
             "name": "Diya Nair",
-            "password": "Password123!",
         },
     )
     client.post("/auth/logout")
 
-    wrong_pw = client.post(
-        "/auth/login",
-        json={"college_id": "1TD23IS045", "password": "WrongPassword999"},
-    )
-    unknown_id = client.post(
-        "/auth/login",
-        json={"college_id": "1TD98EC123", "password": "WrongPassword999"},
-    )
-    assert wrong_pw.status_code == 401
+    known_id = client.post("/auth/login", json={"college_id": "1TD23IS045"})
+    unknown_id = client.post("/auth/login", json={"college_id": "1TD98EC123"})
+    assert known_id.status_code == 200
+    assert known_id.json()["college_id"] == "1TD23IS045"
     assert unknown_id.status_code == 401
-    assert wrong_pw.json()["detail"] == unknown_id.json()["detail"]
 
 
 def test_login_rate_limit(client: TestClient) -> None:
     for _ in range(5):
         res = client.post(
             "/auth/login",
-            json={"college_id": "1TD97CS001", "password": "BadPassword123"},
+            json={"college_id": "1TD97CS001"},
         )
         assert res.status_code == 401
 
     sixth = client.post(
         "/auth/login",
-        json={"college_id": "1TD97CS001", "password": "BadPassword123"},
+        json={"college_id": "1TD97CS001"},
     )
     assert sixth.status_code == 429
     assert "Retry-After" in sixth.headers
+
+
+def test_successful_login_does_not_consume_rate_limit(client: TestClient) -> None:
+    client.post(
+        "/auth/register",
+        json={
+            "college_id": "1TD94CS011",
+            "name": "Rate Limit Student",
+            "password": "Password123!",
+        },
+    )
+    client.post("/auth/logout")
+
+    for _ in range(6):
+        ok = client.post(
+            "/auth/login",
+            json={"college_id": "1TD94CS011"},
+        )
+        assert ok.status_code == 200
+        client.post("/auth/logout")
 
 
 def test_roster_enforcement_flag(client: TestClient, db_session) -> None:
@@ -194,7 +207,7 @@ def test_admin_role_checks_on_campus_endpoints(client: TestClient, admin_user) -
     client.post("/auth/logout")
     login_admin = client.post(
         "/auth/login",
-        json={"college_id": admin_user.college_id, "password": "AdminSecret123!"},
+        json={"college_id": admin_user.college_id},
     )
     assert login_admin.status_code == 200
     assert login_admin.json()["role"] == "admin"
@@ -211,7 +224,7 @@ def test_admin_role_checks_on_campus_endpoints(client: TestClient, admin_user) -
 def test_admin_can_add_building_and_reset_to_osm(client: TestClient, admin_user) -> None:
     login_admin = client.post(
         "/auth/login",
-        json={"college_id": admin_user.college_id, "password": "AdminSecret123!"},
+        json={"college_id": admin_user.college_id},
     )
     assert login_admin.status_code == 200
 

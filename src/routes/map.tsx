@@ -45,7 +45,7 @@ export const Route = createFileRoute("/map")({
 const CATS: HealthCategory[] = ["Healthy", "Watch", "Stressed", "Critical"];
 
 function MapPage() {
-  const { trees } = useTrees();
+  const { trees, error: treesError, reload } = useTrees();
   const [filter, setFilter] = useState<HealthCategory[]>(CATS);
   const [selectedSector, setSelectedSector] = useState<string | null>(null);
   const [layer, setLayer] = useState<"health" | "hazard" | "cooling" | "biodiversity">("health");
@@ -206,6 +206,21 @@ function MapPage() {
       />
 
       <div className="mx-auto max-w-7xl px-5 md:px-10 pb-24">
+        {treesError && (
+          <div
+            role="alert"
+            className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+          >
+            <span>{treesError}</span>
+            <button
+              type="button"
+              onClick={() => void reload()}
+              className="rounded-sm border border-destructive/40 px-3 py-1 text-xs font-medium"
+            >
+              Retry
+            </button>
+          </div>
+        )}
         {/* Campus Carbon Bank & Green Infrastructure KPI Strip */}
         <dl className="grid grid-cols-2 gap-px border-y bg-border sm:grid-cols-3 lg:grid-cols-6">
           <div className="bg-background py-6 px-4">

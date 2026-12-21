@@ -18,27 +18,48 @@ export const collegeIdSchema = z
 
 export const loginSchema = z.object({
   college_id: collegeIdSchema,
-  password: z.string().min(8, "At least 8 characters"),
 });
 export type LoginFormValues = z.input<typeof loginSchema>;
 
-export const registerSchema = z
-  .object({
-    college_id: collegeIdSchema,
-    name: z.string().trim().min(2, "Enter your full name (at least 2 characters)").max(120),
-    email: z
-      .string()
-      .trim()
-      .optional()
-      .refine((v) => !v || /^\S+@\S+\.\S+$/.test(v), "Enter a valid email address"),
-    password: z.string().min(8, "Password must be at least 8 characters").max(128),
-    confirmPassword: z.string().min(1, "Please confirm your password"),
-  })
-  .refine((data) => data.password === data.confirmPassword, {
-    path: ["confirmPassword"],
-    message: "Passwords do not match",
-  });
+export const registerSchema = z.object({
+  college_id: collegeIdSchema,
+  name: z.string().trim().min(2, "Enter your full name (at least 2 characters)").max(120),
+  email: z
+    .string()
+    .trim()
+    .optional()
+    .refine((v) => !v || /^\S+@\S+\.\S+$/.test(v), "Enter a valid email address"),
+});
 export type RegisterFormValues = z.input<typeof registerSchema>;
+
+const SAFE_REDIRECT_PREFIXES = ["/map", "/capture", "/trees/", "/admin/", "/roadmap", "/method"];
+
+export function safeInternalRedirect(raw?: string, fallback = "/"): string {
+  if (!raw) return fallback;
+
+  let path = raw.trim();
+  try {
+    if (/^https?:\/\//i.test(path)) {
+      const url = new URL(path);
+      path = `${url.pathname}${url.search}`;
+    }
+  } catch {
+    return fallback;
+  }
+
+  if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/login")) {
+    return fallback;
+  }
+
+  const pathname = path.split("?")[0] ?? path;
+  if (
+    pathname === "/" ||
+    SAFE_REDIRECT_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix))
+  ) {
+    return path;
+  }
+  return fallback;
+}
 
 export interface AuthUser {
   id: string;
@@ -118,17 +139,13 @@ export async function fetchCurrentUser(): Promise<AuthUser | null> {
   return (await res.json()) as AuthUser;
 }
 
-export async function loginWithCollegeId(input: {
-  college_id: string;
-  password: string;
-}): Promise<AuthUser> {
+export async function loginWithCollegeId(input: { college_id: string }): Promise<AuthUser> {
   const res = await apiFetch(
     "/auth/login",
     {
       method: "POST",
       body: JSON.stringify({
         college_id: normalizeCollegeId(input.college_id),
-        password: input.password,
       }),
     },
     false,
@@ -142,7 +159,6 @@ export async function loginWithCollegeId(input: {
 export async function registerWithCollegeId(input: {
   college_id: string;
   name: string;
-  password: string;
   email?: string | undefined;
 }): Promise<AuthUser> {
   const res = await apiFetch(
@@ -152,7 +168,6 @@ export async function registerWithCollegeId(input: {
       body: JSON.stringify({
         college_id: normalizeCollegeId(input.college_id),
         name: input.name.trim(),
-        password: input.password,
         email: input.email?.trim() || null,
       }),
     },

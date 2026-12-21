@@ -365,13 +365,7 @@ export function screenTreeHealth(
   } else if (activeSymptoms.includes("sparse")) {
     primaryId = "crownDieback";
   } else {
-    // If no explicit symptom, infer from image seed
-    let h = 0;
-    for (let i = 0; i < imageSeed.length; i++) {
-      h = (h * 31 + imageSeed.charCodeAt(i)) >>> 0;
-    }
-    const sampleOptions = ["healthy", "earlyLeafSpot", "powderyMildew", "healthy", "chlorosis"];
-    primaryId = sampleOptions[h % sampleOptions.length]!;
+    primaryId = "healthy";
   }
 
   const healthyDefault = DISEASE_DATABASE["healthy"]!;

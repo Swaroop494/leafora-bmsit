@@ -249,7 +249,12 @@ def seed_demo_student(db) -> None:
 
     existing = db.scalar(select(User).where(User.college_id == college_id))
     if existing:
-        print(f"Demo student already present: {college_id}")
+        existing.name = name
+        existing.email = existing.email or "student@bmsit.in"
+        existing.password_hash = hash_password(password)
+        existing.role = UserRole.student
+        db.commit()
+        print(f"Demo student login restored: {college_id}")
         return
 
     db.add(

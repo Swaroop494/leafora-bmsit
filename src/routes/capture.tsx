@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { PageHead } from "@/components/SiteNav";
+import { TreePhotoCapture } from "@/components/TreePhotoCapture";
 import { HealthBadge } from "@/components/HealthBadge";
 import { GradCamOverlay } from "@/components/GradCamOverlay";
 import { LeafSegmentationView } from "@/components/LeafSegmentationView";
@@ -142,6 +143,7 @@ function Capture() {
 
   const required = CAPTURE_INPUTS.filter((i) => i.required);
   const missing = required.filter((i) => !photos[i.key]);
+  const nextRequired = missing[0];
   const g = Number(girth),
     h = Number(height);
   const measuresOk = g > 0 && g < 2000 && h > 0 && h < 80;
@@ -298,9 +300,14 @@ function Capture() {
               <div>
                 <h2 className="text-3xl font-display">{t.photographsHeading}</h2>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Upload a photo from your device, or take one with the camera. Health scoring reads
-                  the leaf, bark, and crown images.
+                  Follow the camera guide for each required photo: leaf, bark, then whole crown.
+                  Health scoring uses those photos plus any field signs you select.
                 </p>
+                {nextRequired && (
+                  <p className="mt-3 rounded-sm border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-primary">
+                    Next guided shot: {nextRequired.label}. {nextRequired.cue}.
+                  </p>
+                )}
               </div>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -328,46 +335,31 @@ function Capture() {
 
             <div className="mt-6 grid gap-4 sm:grid-cols-2">
               {CAPTURE_INPUTS.map((inp, i) => (
-                <label
+                <TreePhotoCapture
                   key={inp.key}
-                  className="group relative flex aspect-[4/3] cursor-pointer flex-col justify-end overflow-hidden rounded-md border bg-card p-4 transition-colors focus-within:ring-2 focus-within:ring-ring hover:border-foreground/50 shadow-xs"
-                >
-                  {photos[inp.key] ? (
-                    <img
-                      src={photos[inp.key]}
-                      alt={inp.label}
-                      className="absolute inset-0 h-full w-full object-cover transition-transform group-hover:scale-105"
-                    />
-                  ) : (
-                    <span
-                      className="absolute inset-6 border border-dashed border-foreground/20 rounded flex items-center justify-center text-muted-foreground/50 text-xs"
-                      aria-hidden="true"
-                    >
-                      {inp.required ? "Upload photo" : "Optional upload"}
-                    </span>
-                  )}
-                  <span className="relative rounded-sm bg-background/90 p-2 backdrop-blur-xs">
-                    <span className="eyebrow block text-muted-foreground">
-                      0{i + 1} ·{" "}
-                      {inp.required ? (
-                        <span className="text-primary font-semibold">Required</span>
-                      ) : (
-                        "Optional"
-                      )}
-                    </span>
-                    <span className="block font-medium text-sm">{inp.label}</span>
-                    <span className="block text-xs text-muted-foreground">{inp.cue}</span>
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,image/*"
-                    className="sr-only"
-                    onChange={(e) => {
-                      void onFile(inp.key, e.target.files?.[0]);
-                      e.target.value = "";
-                    }}
-                  />
-                </label>
+                  label={inp.label}
+                  cue={inp.cue}
+                  required={inp.required}
+                  index={i}
+                  previewUrl={photos[inp.key]}
+                  onFile={(file) => {
+                    void onFile(inp.key, file);
+                  }}
+                  onClear={() => {
+                    setPhotos((current) => {
+                      const next = { ...current };
+                      delete next[inp.key];
+                      return next;
+                    });
+                    setPhotoBlobs((current) => {
+                      const next = { ...current };
+                      delete next[inp.key];
+                      return next;
+                    });
+                    setAnalysed(false);
+                    setDiseaseResult(null);
+                  }}
+                />
               ))}
             </div>
           </section>
@@ -495,7 +487,8 @@ function Capture() {
                 <div>
                   <h3 className="text-3xl font-display">Ready for AI Screening</h3>
                   <p className="mt-2 text-sm text-muted-foreground">
-                    Ensure the 3 compulsory photos, girth, and height are provided.
+                    Add the 3 compulsory photos, then select any visible health indicators. The
+                    score uses both the photos and those indicators.
                   </p>
                 </div>
 
@@ -644,6 +637,11 @@ function Capture() {
 
                     {/* Detected Pathogen Card */}
                     <div className="rounded border bg-muted/30 p-3 text-xs space-y-1">
+                      <p className="text-muted-foreground">
+                        Score combines leaf, bark, and crown photo colour signals with the field
+                        indicators you selected
+                        {symptoms.length > 0 ? `: ${symptoms.length} selected.` : "."}
+                      </p>
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-foreground">
                           Pathology: {screening.primaryDisease.commonName}

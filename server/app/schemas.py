@@ -22,7 +22,7 @@ def normalize_college_id(value: str) -> str:
 class RegisterRequest(BaseModel):
     college_id: str = Field(..., min_length=1, max_length=16)
     name: str = Field(..., min_length=2, max_length=120)
-    password: str = Field(..., min_length=8, max_length=128)
+    password: str | None = Field(default=None, min_length=8, max_length=128)
     email: EmailStr | None = None
 
     @field_validator("college_id")
@@ -48,7 +48,7 @@ class RegisterRequest(BaseModel):
 
 class LoginRequest(BaseModel):
     college_id: str = Field(..., min_length=1, max_length=16)
-    password: str = Field(..., min_length=1, max_length=128)
+    password: str | None = Field(default=None, max_length=128)
 
     @field_validator("college_id")
     @classmethod

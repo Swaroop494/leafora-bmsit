@@ -24,7 +24,7 @@ def clean_auth_state():
     db = SessionLocal()
     try:
         db.execute(
-            text("DELETE FROM users WHERE college_id LIKE '1TD9%' OR college_id = '1TD24CS097' OR college_id = '1TD23IS045'")
+            text("DELETE FROM users WHERE college_id LIKE '1TD9%' OR college_id = '1TD23IS045'")
         )
         db.execute(text("DELETE FROM allowed_students"))
         db.commit()
@@ -39,7 +39,7 @@ def clean_auth_state():
     db = SessionLocal()
     try:
         db.execute(
-            text("DELETE FROM users WHERE college_id LIKE '1TD9%' OR college_id = '1TD24CS097' OR college_id = '1TD23IS045'")
+            text("DELETE FROM users WHERE college_id LIKE '1TD9%' OR college_id = '1TD23IS045'")
         )
         db.execute(text("DELETE FROM allowed_students"))
         db.commit()

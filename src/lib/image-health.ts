@@ -80,7 +80,12 @@ function clampScore(value: number): number {
   return Math.max(0, Math.min(100, Math.round(value)));
 }
 
+export function isUnderexposed(ratios: ColourRatios): boolean {
+  return ratios.dark > 0.82 && ratios.green + ratios.yellow + ratios.brown < 0.12;
+}
+
 export function leafScoreFromRatios(ratios: ColourRatios): number {
+  if (isUnderexposed(ratios)) return 62;
   let score = 100;
   score -= ratios.brown * 165;
   score -= ratios.yellow * 125;
@@ -114,7 +119,7 @@ export function crownScoreFromRatios(ratios: ColourRatios): number {
 
 export function inferSymptomsFromSignals(signals: PhotoHealthSignals): SymptomKey[] {
   const inferred: SymptomKey[] = [];
-  if (signals.leaf) {
+  if (signals.leaf && !isUnderexposed(signals.leaf)) {
     if (signals.leaf.brown + signals.leaf.dark > 0.08) inferred.push("leafSpot");
     if (signals.leaf.yellow > 0.16) inferred.push("yellowing");
   }
@@ -152,8 +157,21 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+async function decodeImageSource(
+  src: string,
+): Promise<CanvasImageSource & { width: number; height: number }> {
+  try {
+    return await loadImage(src);
+  } catch (error) {
+    if (typeof createImageBitmap !== "function") throw error;
+    const response = await fetch(src);
+    const blob = await response.blob();
+    return await createImageBitmap(blob);
+  }
+}
+
 export async function readColourRatios(src: string): Promise<ColourRatios> {
-  const image = await loadImage(src);
+  const image = await decodeImageSource(src);
   const scale = Math.min(1, SAMPLE_EDGE / Math.max(image.width, image.height, 1));
   const width = Math.max(1, Math.round(image.width * scale));
   const height = Math.max(1, Math.round(image.height * scale));
@@ -217,8 +235,18 @@ export function scoreHealthFromSignals(
     primaryDisease = DISEASE_DATABASE["chlorosis"] ?? primaryDisease;
   } else if (inferred.includes("leafSpot")) {
     primaryDisease = DISEASE_DATABASE["earlyLeafSpot"] ?? primaryDisease;
-  } else if (overallHealthScore >= 80 && manualSymptoms.length === 0) {
+  } else if (manualSymptoms.length === 0 && inferred.length === 0 && overallHealthScore >= 80) {
     primaryDisease = DISEASE_DATABASE["healthy"] ?? primaryDisease;
+  } else if (manualSymptoms.includes("leafSpot")) {
+    primaryDisease = DISEASE_DATABASE["earlyLeafSpot"] ?? primaryDisease;
+  } else if (manualSymptoms.includes("yellowing")) {
+    primaryDisease = DISEASE_DATABASE["chlorosis"] ?? primaryDisease;
+  } else if (manualSymptoms.includes("borer")) {
+    primaryDisease = DISEASE_DATABASE["trunkBorer"] ?? primaryDisease;
+  } else if (manualSymptoms.includes("sap")) {
+    primaryDisease = DISEASE_DATABASE["oozingSap"] ?? primaryDisease;
+  } else if (manualSymptoms.includes("dieback") || manualSymptoms.includes("sparse")) {
+    primaryDisease = DISEASE_DATABASE["crownDieback"] ?? primaryDisease;
   }
 
   const carePlan = [...primaryDisease.carePlanSteps];
@@ -259,7 +287,7 @@ export async function compressImageFile(
 ): Promise<{ dataUrl: string; blob: Blob; width: number; height: number }> {
   const objectUrl = URL.createObjectURL(file);
   try {
-    const image = await loadImage(objectUrl);
+    const image = await decodeImageSource(objectUrl);
     const scale = Math.min(1, MAX_UPLOAD_EDGE / Math.max(image.width, image.height, 1));
     const width = Math.max(1, Math.round(image.width * scale));
     const height = Math.max(1, Math.round(image.height * scale));
