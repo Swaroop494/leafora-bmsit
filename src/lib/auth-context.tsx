@@ -3,6 +3,7 @@ import {
   ApiError,
   fetchCurrentUser,
   loginWithCollegeId,
+  loginWithStudentIdentity,
   logoutSession,
   registerWithCollegeId,
   type AuthUser,
@@ -12,13 +13,31 @@ interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
   refreshUser: () => Promise<AuthUser | null>;
-  login: (input: { college_id: string }) => Promise<AuthUser>;
+  login: (input: { college_id: string; password: string }) => Promise<AuthUser>;
+  studentLogin: (input: {
+    college_id: string;
+    date_of_birth: string;
+    id_card_number: string;
+  }) => Promise<AuthUser>;
   register: (input: {
     college_id: string;
     name: string;
+    password: string;
     email?: string | undefined;
   }) => Promise<AuthUser>;
   logout: () => Promise<void>;
+}
+
+/** Reads the session back, so a browser that dropped the cookie fails here and not in a loop. */
+async function confirmSession(): Promise<AuthUser> {
+  const session = await fetchCurrentUser();
+  if (!session) {
+    throw new ApiError(
+      403,
+      "Signed in, but this browser did not keep the session. Allow cookies for this site and try again.",
+    );
+  }
+  return session;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -44,33 +63,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void refreshUser();
   }, [refreshUser]);
 
-  const login = useCallback(async (input: { college_id: string }) => {
+  const login = useCallback(async (input: { college_id: string; password: string }) => {
     await loginWithCollegeId(input);
-    const session = await fetchCurrentUser();
-    if (!session) {
-      setUser(null);
-      throw new ApiError(
-        401,
-        "Signed in, but this browser did not keep the session. Allow cookies for this site and try again.",
-      );
-    }
-    setUser(session);
-    return session;
+    const u = await confirmSession();
+    setUser(u);
+    return u;
   }, []);
 
+  const studentLogin = useCallback(
+    async (input: { college_id: string; date_of_birth: string; id_card_number: string }) => {
+      await loginWithStudentIdentity(input);
+      const u = await confirmSession();
+      setUser(u);
+      return u;
+    },
+    [],
+  );
+
   const register = useCallback(
-    async (input: { college_id: string; name: string; email?: string | undefined }) => {
+    async (input: {
+      college_id: string;
+      name: string;
+      password: string;
+      email?: string | undefined;
+    }) => {
       await registerWithCollegeId(input);
-      const session = await fetchCurrentUser();
-      if (!session) {
-        setUser(null);
-        throw new ApiError(
-          401,
-          "Account created, but this browser did not keep the session. Allow cookies for this site and sign in.",
-        );
-      }
-      setUser(session);
-      return session;
+      const u = await confirmSession();
+      setUser(u);
+      return u;
     },
     [],
   );
@@ -81,7 +101,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, refreshUser, login, register, logout }}>
+    <AuthContext.Provider
+      value={{ user, loading, refreshUser, login, studentLogin, register, logout }}
+    >
       {children}
     </AuthContext.Provider>
   );

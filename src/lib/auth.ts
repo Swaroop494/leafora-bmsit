@@ -1,38 +1,96 @@
 import { z } from "zod";
+import { USN_HINT, USN_REGEX, describeUsnProblem, normalizeUsn } from "./usn";
 
-export const COLLEGE_ID_REGEX = /^1TD\d{2}[A-Z]{2}\d{3}$/;
-export const COLLEGE_ID_HINT = "1TD24CS097";
+// The account identifier is the student's USN; the API field keeps its historical name `college_id`.
+export const COLLEGE_ID_REGEX = USN_REGEX;
+export const COLLEGE_ID_HINT = USN_HINT;
 
 export function normalizeCollegeId(raw: string): string {
-  return raw.trim().toUpperCase();
+  return normalizeUsn(raw);
 }
 
 export const collegeIdSchema = z
   .string()
-  .trim()
-  .min(1, "College ID is required")
-  .transform((v) => v.toUpperCase())
-  .refine((v) => COLLEGE_ID_REGEX.test(v), {
-    message: `Enter a valid College ID (format: ${COLLEGE_ID_HINT})`,
+  .transform(normalizeUsn)
+  .superRefine((v, ctx) => {
+    const problem = describeUsnProblem(v);
+    if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
   });
 
 export const loginSchema = z.object({
   college_id: collegeIdSchema,
+  password: z.string().min(8, "At least 8 characters"),
 });
 export type LoginFormValues = z.input<typeof loginSchema>;
 
-export const registerSchema = z.object({
-  college_id: collegeIdSchema,
-  name: z.string().trim().min(2, "Enter your full name (at least 2 characters)").max(120),
-  email: z
-    .string()
-    .trim()
-    .optional()
-    .refine((v) => !v || /^\S+@\S+\.\S+$/.test(v), "Enter a valid email address"),
-});
+/** True when day/month/year form a real calendar date (so 30 February is rejected). */
+export function isRealDate(day: number, month: number, year: number): boolean {
+  const d = new Date(Date.UTC(year, month - 1, day));
+  return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
+}
+
+/** Student sign-in accepts any non-blank USN for now; staff login and register stay strict. */
+const studentUsnSchema = z
+  .string()
+  .transform(normalizeUsn)
+  .pipe(z.string().min(1, "Enter your USN").max(16, "USN is too long"));
+
+export const studentLoginSchema = z
+  .object({
+    college_id: studentUsnSchema,
+    dobDay: z.string().min(1, "Pick a day"),
+    dobMonth: z.string().min(1, "Pick a month"),
+    dobYear: z.string().min(1, "Pick a year"),
+    id_card_number: z
+      .string()
+      .trim()
+      .min(1, "Enter the number printed on your college ID card")
+      .max(32, "ID card number is too long"),
+  })
+  .superRefine((v, ctx) => {
+    if (!v.dobDay || !v.dobMonth || !v.dobYear) return;
+    const [d, m, y] = [Number(v.dobDay), Number(v.dobMonth), Number(v.dobYear)];
+    if (!isRealDate(d, m, y)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["dobDay"],
+        message: "That date doesn't exist",
+      });
+    }
+  });
+export type StudentLoginFormValues = z.input<typeof studentLoginSchema>;
+
+export function toIsoDate(day: string, month: string, year: string): string {
+  return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+}
+
+export const registerSchema = z
+  .object({
+    college_id: collegeIdSchema,
+    name: z.string().trim().min(2, "Enter your full name (at least 2 characters)").max(120),
+    email: z
+      .string()
+      .trim()
+      .optional()
+      .refine((v) => !v || /^\S+@\S+\.\S+$/.test(v), "Enter a valid email address"),
+    password: z.string().min(8, "Password must be at least 8 characters").max(128),
+    confirmPassword: z.string().min(1, "Please confirm your password"),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    path: ["confirmPassword"],
+    message: "Passwords do not match",
+  });
 export type RegisterFormValues = z.input<typeof registerSchema>;
 
-const SAFE_REDIRECT_PREFIXES = ["/map", "/capture", "/trees/", "/admin/", "/roadmap", "/method"];
+const SAFE_REDIRECT_PREFIXES = [
+  "/dashboard",
+  "/map",
+  "/capture",
+  "/trees/",
+  "/admin/",
+  "/roadmap",
+  "/method",
+];
 
 export function safeInternalRedirect(raw?: string, fallback = "/"): string {
   if (!raw) return fallback;
@@ -118,6 +176,7 @@ export async function apiFetch(
     res.status === 401 &&
     retryOn401 &&
     !url.includes("/auth/login") &&
+    !url.includes("/auth/student-login") &&
     !url.includes("/auth/register") &&
     !url.includes("/auth/refresh")
   ) {
@@ -139,13 +198,40 @@ export async function fetchCurrentUser(): Promise<AuthUser | null> {
   return (await res.json()) as AuthUser;
 }
 
-export async function loginWithCollegeId(input: { college_id: string }): Promise<AuthUser> {
+export async function loginWithCollegeId(input: {
+  college_id: string;
+  password: string;
+}): Promise<AuthUser> {
   const res = await apiFetch(
     "/auth/login",
     {
       method: "POST",
       body: JSON.stringify({
         college_id: normalizeCollegeId(input.college_id),
+        password: input.password,
+      }),
+    },
+    false,
+  );
+  if (!res.ok) {
+    throw new ApiError(res.status, await parseErrorMessage(res));
+  }
+  return (await res.json()) as AuthUser;
+}
+
+export async function loginWithStudentIdentity(input: {
+  college_id: string;
+  date_of_birth: string;
+  id_card_number: string;
+}): Promise<AuthUser> {
+  const res = await apiFetch(
+    "/auth/student-login",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        college_id: normalizeCollegeId(input.college_id),
+        date_of_birth: input.date_of_birth,
+        id_card_number: input.id_card_number.trim(),
       }),
     },
     false,
@@ -159,6 +245,7 @@ export async function loginWithCollegeId(input: { college_id: string }): Promise
 export async function registerWithCollegeId(input: {
   college_id: string;
   name: string;
+  password: string;
   email?: string | undefined;
 }): Promise<AuthUser> {
   const res = await apiFetch(
@@ -168,6 +255,7 @@ export async function registerWithCollegeId(input: {
       body: JSON.stringify({
         college_id: normalizeCollegeId(input.college_id),
         name: input.name.trim(),
+        password: input.password,
         email: input.email?.trim() || null,
       }),
     },

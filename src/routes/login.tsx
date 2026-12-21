@@ -1,39 +1,45 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { createFileRoute, Link, redirect } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
+import { AuthCard, AuthSubmit } from "@/components/auth/AuthLayout";
+import { UsnField } from "@/components/auth/UsnField";
 import {
   ApiError,
-  COLLEGE_ID_HINT,
   fetchCurrentUser,
   loginSchema,
   safeInternalRedirect,
+  studentLoginSchema,
+  toIsoDate,
   type LoginFormValues,
+  type StudentLoginFormValues,
 } from "@/lib/auth";
-import { getServerSessionFn } from "@/lib/auth-server";
 import { useAuth } from "@/lib/auth-context";
+import { getServerSessionFn } from "@/lib/auth-server";
 
-const LAST_COLLEGE_ID_KEY = "leafora:last-college-id";
+const LAST_USN_KEY = "leafora:last-college-id";
 
 export const Route = createFileRoute("/login")({
   validateSearch: (search: Record<string, unknown>): { redirect?: string } =>
     typeof search["redirect"] === "string" ? { redirect: search["redirect"] } : {},
+  // Someone already signed in goes straight on. If the API is down, still show the form.
   beforeLoad: async ({ search }) => {
-    const user =
-      typeof window === "undefined" ? await getServerSessionFn() : await fetchCurrentUser();
+    const user = await (
+      typeof window === "undefined" ? getServerSessionFn() : fetchCurrentUser()
+    ).catch(() => null);
     if (user) {
-      throw redirect({
-        href: safeInternalRedirect(search.redirect, "/"),
-        replace: true,
-      });
+      throw redirect({ href: safeInternalRedirect(search.redirect, "/dashboard"), replace: true });
     }
   },
   head: () => ({
     meta: [
       { title: "Sign in — Leafora" },
-      { name: "description", content: "Sign in with your BMSIT College ID to log campus trees." },
+      {
+        name: "description",
+        content: "Sign in to Leafora with your BMSIT&M USN, date of birth and ID card number.",
+      },
       { property: "og:title", content: "Sign in — Leafora" },
-      { property: "og:description", content: "Sign in to Leafora with your College ID." },
+      { property: "og:description", content: "Sign in to Leafora with your USN." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -41,108 +47,269 @@ export const Route = createFileRoute("/login")({
   component: Login,
 });
 
-function Login() {
-  const { login } = useAuth();
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const THIS_YEAR = new Date().getFullYear();
+const YEARS = Array.from({ length: THIS_YEAR - 1950 + 1 }, (_, i) => THIS_YEAR - i);
+const DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
+
+function useSafeRedirect() {
   const { redirect: redirectTo } = Route.useSearch();
+  return safeInternalRedirect(redirectTo, "/dashboard");
+}
+
+function describeError(err: unknown): string {
+  if (err instanceof ApiError) {
+    if (err.status === 401) return "That USN and password don't match.";
+    // The dev proxy or gateway answers with these when the API itself is down.
+    if (![502, 503, 504].includes(err.status)) return err.message;
+  }
+  return "Can't reach the Leafora server. Check your connection and try again.";
+}
+
+function Login() {
+  const [staff, setStaff] = useState(false);
+
+  return (
+    <AuthCard
+      title={staff ? "Staff sign in" : "Sign in to Leafora"}
+      subtitle={
+        staff
+          ? "For campus staff and administrators with a Leafora password."
+          : "Use your USN, date of birth and the number on your college ID card."
+      }
+      footer={
+        <button
+          type="button"
+          onClick={() => setStaff(!staff)}
+          className="press rounded-sm px-2 py-1 underline-offset-4 hover:underline"
+        >
+          {staff ? "Student? Sign in with your USN" : "Staff or admin? Sign in with a password"}
+        </button>
+      }
+    >
+      {staff ? <StaffForm /> : <StudentForm />}
+    </AuthCard>
+  );
+}
+
+function StudentForm() {
+  const { studentLogin } = useAuth();
+  const navigate = useNavigate();
+  const target = useSafeRedirect();
   const [serverError, setServerError] = useState<string | null>(null);
-  const redirectedRef = useRef(false);
-  const nextPath = safeInternalRedirect(redirectTo, "/");
 
   const {
     register,
     handleSubmit,
     setValue,
+    watch,
     formState: { errors, isSubmitting },
-  } = useForm<LoginFormValues>({
-    resolver: zodResolver(loginSchema),
-    defaultValues: { college_id: "" },
+  } = useForm<StudentLoginFormValues>({
+    resolver: zodResolver(studentLoginSchema),
+    defaultValues: { college_id: "", dobDay: "", dobMonth: "", dobYear: "", id_card_number: "" },
   });
 
   useEffect(() => {
-    const saved = window.localStorage.getItem(LAST_COLLEGE_ID_KEY);
+    const saved = window.localStorage.getItem(LAST_USN_KEY);
     if (saved) setValue("college_id", saved);
   }, [setValue]);
 
-  const onSubmit = handleSubmit(async (values) => {
+  const onSubmit = handleSubmit(async (v) => {
     setServerError(null);
     try {
-      const user = await login({ college_id: values.college_id });
-      window.localStorage.setItem(LAST_COLLEGE_ID_KEY, user.college_id);
-      if (redirectedRef.current) return;
-      redirectedRef.current = true;
-      window.location.replace(nextPath);
+      const user = await studentLogin({
+        college_id: v.college_id,
+        date_of_birth: toIsoDate(v.dobDay, v.dobMonth, v.dobYear),
+        id_card_number: v.id_card_number,
+      });
+      window.localStorage.setItem(LAST_USN_KEY, user.college_id);
+      await navigate({ href: target, replace: true });
     } catch (err) {
-      if (err instanceof ApiError) {
-        setServerError(err.message);
-      } else {
-        setServerError("Unable to reach the server. Please try again.");
-      }
+      setServerError(describeError(err));
+    }
+  });
+
+  const dobError = errors.dobDay?.message ?? errors.dobMonth?.message ?? errors.dobYear?.message;
+
+  return (
+    <form noValidate onSubmit={onSubmit} className="space-y-5">
+      <div data-auth-row>
+        <UsnField
+          registration={register("college_id")}
+          value={watch("college_id") ?? ""}
+          error={errors.college_id?.message}
+        />
+      </div>
+
+      <fieldset data-auth-row>
+        <legend className="text-sm font-medium">Date of birth</legend>
+        <div className="mt-1.5 grid grid-cols-3 gap-2">
+          <select
+            aria-label="Day"
+            required
+            aria-invalid={!!errors.dobDay}
+            {...register("dobDay")}
+            className="auth-input auth-select"
+          >
+            <option value="" disabled>
+              Day
+            </option>
+            {DAYS.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Month"
+            required
+            aria-invalid={!!errors.dobMonth}
+            {...register("dobMonth")}
+            className="auth-input auth-select"
+          >
+            <option value="" disabled>
+              Month
+            </option>
+            {MONTHS.map((m, i) => (
+              <option key={m} value={i + 1}>
+                {m}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Year"
+            required
+            aria-invalid={!!errors.dobYear}
+            {...register("dobYear")}
+            className="auth-input auth-select"
+          >
+            <option value="" disabled>
+              Year
+            </option>
+            {YEARS.map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
+        </div>
+        {dobError && <p className="mt-1.5 text-xs text-destructive">{dobError}</p>}
+      </fieldset>
+
+      <div data-auth-row>
+        <label htmlFor="id-card" className="text-sm font-medium">
+          ID card number
+        </label>
+        <input
+          id="id-card"
+          type="text"
+          autoComplete="off"
+          autoCapitalize="characters"
+          spellCheck={false}
+          maxLength={32}
+          placeholder="As printed on your college ID"
+          aria-invalid={!!errors.id_card_number}
+          {...register("id_card_number")}
+          className="auth-input mt-1.5"
+        />
+        {errors.id_card_number && (
+          <p className="mt-1.5 text-xs text-destructive">{errors.id_card_number.message}</p>
+        )}
+      </div>
+
+      {serverError && (
+        <p
+          role="alert"
+          className="rounded-md border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive"
+        >
+          {serverError}
+        </p>
+      )}
+
+      <div data-auth-row className="pt-1">
+        <AuthSubmit busy={isSubmitting} idle="Sign in" busyLabel="Signing in…" />
+        <p className="mt-3 text-center text-xs text-muted-foreground">
+          First time? Signing in creates your Leafora account.
+        </p>
+      </div>
+    </form>
+  );
+}
+
+function StaffForm() {
+  const { login } = useAuth();
+  const navigate = useNavigate();
+  const target = useSafeRedirect();
+  const [show, setShow] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
+
+  const {
+    register,
+    handleSubmit,
+    watch,
+    formState: { errors, isSubmitting },
+  } = useForm<LoginFormValues>({
+    resolver: zodResolver(loginSchema),
+    defaultValues: { college_id: "", password: "" },
+  });
+
+  const onSubmit = handleSubmit(async (v) => {
+    setServerError(null);
+    try {
+      await login({ college_id: v.college_id, password: v.password });
+      await navigate({ href: target, replace: true });
+    } catch (err) {
+      setServerError(describeError(err));
     }
   });
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-12 px-5 py-16 md:grid-cols-2 md:px-10 md:py-20">
-      <div>
-        <p className="eyebrow text-primary">Field log access</p>
-        <h1 className="mt-4 text-6xl leading-[0.95]">Welcome back to the canopy.</h1>
-        <p className="mt-6 max-w-md text-sm leading-relaxed text-muted-foreground">
-          Enter your BMSIT&amp;M College ID (for example{" "}
-          <span className="font-mono font-medium text-foreground">{COLLEGE_ID_HINT}</span>) to
-          record tree scans, inspect the campus map, and adopt campus trees.
-        </p>
+    <form noValidate onSubmit={onSubmit} className="space-y-5">
+      <div data-auth-row>
+        <UsnField
+          registration={register("college_id")}
+          value={watch("college_id") ?? ""}
+          error={errors.college_id?.message}
+        />
       </div>
-
-      <form
-        noValidate
-        className="space-y-6 rounded-md border bg-card p-8 shadow-lift"
-        onSubmit={onSubmit}
-      >
-        <label className="block">
-          <span className="eyebrow text-muted-foreground">College ID</span>
-          <input
-            type="text"
-            autoComplete="username"
-            autoCapitalize="characters"
-            autoFocus
-            placeholder={COLLEGE_ID_HINT}
-            aria-invalid={!!errors.college_id}
-            {...register("college_id")}
-            className={`mt-2 w-full rounded-sm border bg-background px-3 py-3 font-mono uppercase tracking-wider ${
-              errors.college_id ? "border-destructive" : "border-input"
-            }`}
-          />
-          <span className="mt-1 block text-xs text-muted-foreground">
-            Format: <span className="font-mono">{COLLEGE_ID_HINT}</span> (case-insensitive)
-          </span>
-          {errors.college_id && (
-            <span className="mt-1 block text-xs text-destructive">{errors.college_id.message}</span>
-          )}
+      <div data-auth-row>
+        <label htmlFor="staff-password" className="text-sm font-medium">
+          Password
         </label>
-
-        {serverError && (
-          <div
-            role="alert"
-            className="rounded-sm border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+        <div className="relative mt-1.5">
+          <input
+            id="staff-password"
+            type={show ? "text" : "password"}
+            autoComplete="current-password"
+            aria-invalid={!!errors.password}
+            {...register("password")}
+            className="auth-input pr-16"
+          />
+          <button
+            type="button"
+            onClick={() => setShow(!show)}
+            aria-pressed={show}
+            aria-label={show ? "Hide password" : "Show password"}
+            className="press absolute right-1.5 top-1.5 rounded-sm px-2.5 py-2 text-xs font-medium text-muted-foreground [@media(hover:hover)]:hover:text-foreground"
           >
-            {serverError}
-          </div>
+            {show ? "Hide" : "Show"}
+          </button>
+        </div>
+        {errors.password && (
+          <p className="mt-1.5 text-xs text-destructive">{errors.password.message}</p>
         )}
-
-        <button
-          type="submit"
-          disabled={isSubmitting}
-          className="w-full rounded-sm bg-primary px-6 py-3 font-medium text-primary-foreground transition-opacity hover:opacity-95 disabled:opacity-60"
+      </div>
+      {serverError && (
+        <p
+          role="alert"
+          className="rounded-md border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive"
         >
-          {isSubmitting ? "Signing in…" : "Sign in"}
-        </button>
-
-        <p className="text-center text-xs text-muted-foreground">
-          New to Leafora?{" "}
-          <Link to="/register" className="font-medium text-foreground underline underline-offset-4">
-            Register with your College ID
-          </Link>
+          {serverError}
         </p>
-      </form>
-    </div>
+      )}
+      <div data-auth-row className="pt-1">
+        <AuthSubmit busy={isSubmitting} idle="Sign in" busyLabel="Signing in…" />
+      </div>
+    </form>
   );
 }
