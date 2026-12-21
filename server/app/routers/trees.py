@@ -21,6 +21,7 @@ from app.models import (
     StewardshipEntry,
     Tree,
     User,
+    UserRole,
     utcnow,
 )
 from app.schemas import AdoptInput, ScanCreateInput, StewardshipCreateInput, TreeCreateInput
@@ -327,8 +328,43 @@ def adopt_tree(
     tree = db.get(Tree, tree_id)
     if not tree:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tree not found.")
+    if (
+        tree.adopted_by_user_id is not None
+        and tree.adopted_by_user_id != user.id
+        and user.role != UserRole.admin
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Another student already looks after this tree.",
+        )
     tree.adopted_by = payload.stewardName.strip()
+    tree.adopted_by_user_id = user.id
     tree.adoption_date = utcnow().date().isoformat()
+    db.commit()
+    found = _load_tree_with_coords(db, tree_id)
+    assert found is not None
+    return serialize_tree(*found)
+
+
+@router.delete("/{tree_id}/adopt")
+def release_adoption(
+    tree_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    tree = db.get(Tree, tree_id)
+    if not tree:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tree not found.")
+    if tree.adopted_by is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Tree is not adopted.")
+    if tree.adopted_by_user_id != user.id and user.role != UserRole.admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the student who adopted this tree can release it.",
+        )
+    tree.adopted_by = None
+    tree.adopted_by_user_id = None
+    tree.adoption_date = None
     db.commit()
     found = _load_tree_with_coords(db, tree_id)
     assert found is not None

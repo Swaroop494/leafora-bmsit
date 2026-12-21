@@ -24,7 +24,7 @@ def clean_auth_state():
     db = SessionLocal()
     try:
         db.execute(
-            text("DELETE FROM users WHERE college_id LIKE '1TD9%' OR college_id = '1TD23IS045'")
+            text("DELETE FROM users WHERE college_id LIKE '1TE26%' OR college_id IN ('1TE25ME1001', '1TE24CS1199')")
         )
         db.execute(text("DELETE FROM allowed_students"))
         db.commit()
@@ -39,7 +39,7 @@ def clean_auth_state():
     db = SessionLocal()
     try:
         db.execute(
-            text("DELETE FROM users WHERE college_id LIKE '1TD9%' OR college_id = '1TD23IS045'")
+            text("DELETE FROM users WHERE college_id LIKE '1TE26%' OR college_id IN ('1TE25ME1001', '1TE24CS1199')")
         )
         db.execute(text("DELETE FROM allowed_students"))
         db.commit()
@@ -58,7 +58,7 @@ def admin_user():
     try:
         user = User(
             id=uuid.uuid4(),
-            college_id="1TD99AD001",
+            college_id="1TE26AD1101",
             name="Test Admin",
             email="admin@bmsit.in",
             password_hash=hash_password("AdminSecret123!"),
