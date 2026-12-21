@@ -22,7 +22,7 @@ export function LeafSegmentationView({ features, speciesName }: LeafSegmentation
         {/* Curvature over Scale (HoCS) Histogram */}
         <div>
           <p className="eyebrow text-muted-foreground">Histograms of Curvature over Scale (HoCS)</p>
-          <div className="mt-3 flex items-end gap-2 h-24 rounded border bg-background/50 p-3">
+          <div className="mt-3 flex items-end gap-2 h-24 rounded-xs border bg-background/50 p-3">
             {features.meanCurvatureHoCS.map((val, idx) => (
               <div
                 key={idx}

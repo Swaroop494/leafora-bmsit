@@ -122,7 +122,7 @@ export function VoiceNoteRecorder({ onAudioRecorded, existingAudioUrl }: VoiceNo
         )}
 
         {audioUrl && !recording && (
-          <div className="flex w-full items-center justify-between gap-3 rounded border bg-background/50 px-3 py-2">
+          <div className="flex w-full items-center justify-between gap-3 rounded-xs border bg-background/50 px-3 py-2">
             <audio
               ref={audioPlayerRef}
               src={audioUrl}

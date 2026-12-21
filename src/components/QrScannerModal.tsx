@@ -40,7 +40,10 @@ export function QrScannerModal({ isOpen, onClose }: QrScannerModalProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+    <div
+      data-lenis-prevent
+      className="modal-veil fixed inset-0 z-50 flex items-center justify-center p-4 "
+    >
       <div className="relative w-full max-w-md rounded-lg border bg-card p-6 shadow-2xl">
         <button
           onClick={onClose}
@@ -99,11 +102,11 @@ export function QrScannerModal({ isOpen, onClose }: QrScannerModalProps) {
                 setError("");
               }}
               placeholder="e.g. LF-0001"
-              className="flex-1 rounded border bg-background px-3 py-2 text-sm uppercase font-mono"
+              className="flex-1 rounded-xs border bg-background px-3 py-2 text-sm uppercase font-mono"
             />
             <button
               type="submit"
-              className="flex items-center gap-1.5 rounded bg-primary px-4 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+              className="flex items-center gap-1.5 rounded-xs bg-primary px-4 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90"
             >
               <Search className="h-3.5 w-3.5" />
               Open
@@ -121,7 +124,7 @@ export function QrScannerModal({ isOpen, onClose }: QrScannerModalProps) {
                 key={tag}
                 type="button"
                 onClick={() => handleLookup(tag)}
-                className="rounded border bg-background/80 px-2 py-0.5 font-mono text-xs hover:border-primary hover:text-primary"
+                className="rounded-xs border bg-background/80 px-2 py-0.5 font-mono text-xs hover:border-primary hover:text-primary"
               >
                 {tag}
               </button>

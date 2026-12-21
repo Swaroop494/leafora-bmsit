@@ -620,7 +620,7 @@ export default function CampusLeafletMap({
           <button
             type="button"
             onClick={() => setBaseMap("satellite")}
-            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-xs px-2.5 py-1 text-xs font-medium transition-colors ${
               baseMap === "satellite"
                 ? "bg-ink text-ink-foreground"
                 : "text-muted-foreground hover:text-foreground"
@@ -632,7 +632,7 @@ export default function CampusLeafletMap({
           <button
             type="button"
             onClick={() => setBaseMap("osm")}
-            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-xs px-2.5 py-1 text-xs font-medium transition-colors ${
               baseMap === "osm"
                 ? "bg-ink text-ink-foreground"
                 : "text-muted-foreground hover:text-foreground"

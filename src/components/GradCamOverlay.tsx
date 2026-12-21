@@ -115,12 +115,12 @@ export function GradCamOverlay({
           <div className="flex items-center gap-2">
             <span className="inline-block h-2 w-2 rounded-full bg-red-500" />
             <span className="font-medium">Grad-CAM Focus: {diseaseName}</span>
-            <span className="rounded bg-white/20 px-1.5 py-0.5 text-[10px]">{severity}</span>
+            <span className="rounded-xs bg-white/20 px-1.5 py-0.5 text-[10px]">{severity}</span>
           </div>
           <button
             type="button"
             onClick={() => setShowHeatmap(!showHeatmap)}
-            className="rounded px-2 py-0.5 text-[11px] font-medium bg-white/20 hover:bg-white/30"
+            className="rounded-xs px-2 py-0.5 text-[11px] font-medium bg-white/20 hover:bg-white/30"
           >
             {showHeatmap ? "Hide Heatmap" : "Show Heatmap"}
           </button>

@@ -28,7 +28,10 @@ export function EcosystemCalculatorModal({
   const eco = calculateEcosystemBenefits(girth, height, sp.woodDensity);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs overflow-y-auto">
+    <div
+      data-lenis-prevent
+      className="modal-veil fixed inset-0 z-50 flex items-center justify-center p-4  overflow-y-auto"
+    >
       <div className="relative my-8 w-full max-w-3xl rounded-lg border bg-card p-6 md:p-8 shadow-2xl">
         <button
           onClick={onClose}
@@ -56,7 +59,7 @@ export function EcosystemCalculatorModal({
             <select
               value={species}
               onChange={(e) => setSpecies(e.target.value)}
-              className="mt-2 w-full rounded border bg-background px-3 py-2 text-sm"
+              className="mt-2 w-full rounded-xs border bg-background px-3 py-2 text-sm"
             >
               {CAMPUS_TREE_CATALOG.map((s) => (
                 <option key={s.name} value={s.name}>
@@ -169,7 +172,7 @@ export function EcosystemCalculatorModal({
         </div>
 
         {/* Biomass Breakdown Table */}
-        <div className="mt-6 rounded border bg-muted/30 p-4 text-xs">
+        <div className="mt-6 rounded-xs border bg-muted/30 p-4 text-xs">
           <h4 className="font-semibold text-foreground">Allometric Dry Biomass Breakdown</h4>
           <div className="mt-3 grid grid-cols-3 gap-4 font-mono">
             <div>

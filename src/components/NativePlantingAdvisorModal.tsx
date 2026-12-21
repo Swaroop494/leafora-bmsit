@@ -32,7 +32,10 @@ export function NativePlantingAdvisorModal({ isOpen, onClose }: NativePlantingAd
   ] as const;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs overflow-y-auto">
+    <div
+      data-lenis-prevent
+      className="modal-veil fixed inset-0 z-50 flex items-center justify-center p-4  overflow-y-auto"
+    >
       <div className="relative my-8 w-full max-w-3xl rounded-lg border bg-card p-6 md:p-8 shadow-2xl">
         <button
           onClick={onClose}
@@ -117,7 +120,7 @@ export function NativePlantingAdvisorModal({ isOpen, onClose }: NativePlantingAd
                         {rec.species.kannadaName}
                       </span>
                     )}
-                    <span className="rounded bg-emerald-100 dark:bg-emerald-950 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
+                    <span className="rounded-xs bg-emerald-100 dark:bg-emerald-950 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
                       Native Indigenous
                     </span>
                   </div>

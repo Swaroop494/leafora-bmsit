@@ -417,7 +417,7 @@ export default function AdminCampusEditor() {
             <button
               type="button"
               onClick={() => setBaseMap("satellite")}
-              className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium ${
+              className={`inline-flex items-center gap-1 rounded-xs px-2.5 py-1 text-xs font-medium ${
                 baseMap === "satellite"
                   ? "bg-ink text-ink-foreground"
                   : "text-muted-foreground hover:text-foreground"
@@ -429,7 +429,7 @@ export default function AdminCampusEditor() {
             <button
               type="button"
               onClick={() => setBaseMap("osm")}
-              className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium ${
+              className={`inline-flex items-center gap-1 rounded-xs px-2.5 py-1 text-xs font-medium ${
                 baseMap === "osm"
                   ? "bg-ink text-ink-foreground"
                   : "text-muted-foreground hover:text-foreground"
@@ -543,7 +543,7 @@ export default function AdminCampusEditor() {
                   <button
                     type="button"
                     onClick={deleteSelectedFeature}
-                    className="inline-flex items-center gap-1 rounded border border-destructive/40 px-2.5 py-1 text-destructive hover:bg-destructive/10"
+                    className="inline-flex items-center gap-1 rounded-xs border border-destructive/40 px-2.5 py-1 text-destructive hover:bg-destructive/10"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     Delete

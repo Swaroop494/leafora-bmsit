@@ -1,5 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { PageHead } from "@/components/SiteNav";
 import { TreePhotoCapture } from "@/components/TreePhotoCapture";
 import { HealthBadge } from "@/components/HealthBadge";
@@ -12,10 +14,7 @@ import {
   SYMPTOMS,
   ZONES,
   createTreeOnApi,
-  loadTrees,
   makeScan,
-  nextId,
-  saveTrees,
   speciesInfo,
   uploadScanPhotos,
   type PhotoKey,
@@ -83,6 +82,8 @@ function Capture() {
   // AI inference state
   const [analysed, setAnalysed] = useState(false);
   const [analysing, setAnalysing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const queryClient = useQueryClient();
   const [diseaseResult, setDiseaseResult] = useState<DiseaseDetectionResult | null>(null);
   const [selectedSpecies, setSelectedSpecies] = useState<string>("");
   const [activeTab, setActiveTab] = useState<"health" | "treeId" | "gradcam">("health");
@@ -188,6 +189,13 @@ function Capture() {
     }
   }
 
+  function clearPhoto(key: PhotoKey) {
+    setPhotos(({ [key]: _photo, ...rest }) => rest);
+    setPhotoBlobs(({ [key]: _blob, ...rest }) => rest);
+    setAnalysed(false);
+    setDiseaseResult(null);
+  }
+
   async function handleQuickSampleLoad(kind: "healthy" | "stressed" = "healthy") {
     const samples = makeSampleTreePhotos(kind);
     setPhotos(samples);
@@ -218,7 +226,8 @@ function Capture() {
   }
 
   async function save() {
-    if (!gps) return;
+    if (!gps || saving) return;
+    setSaving(true);
     const scan = makeScan(
       g,
       h,
@@ -256,512 +265,507 @@ function Capture() {
         scan,
       });
       const savedScan = created.scans[created.scans.length - 1];
-      if (savedScan) {
+      if (savedScan && Object.keys(photoBlobs).length > 0) {
         try {
           await uploadScanPhotos(created.id, savedScan.id, photoBlobs);
         } catch {
-          // Tree record is saved even if a photo upload retry is needed later.
+          toast.warning(`${created.id} is saved, but its photos didn't upload.`, {
+            description:
+              "The tree and its health scan are on the map; only the photos are missing.",
+          });
         }
       }
+      void queryClient.invalidateQueries({ queryKey: ["me", "activity"] });
+      toast.success(`${created.species} logged as ${created.id}.`);
       void navigate({ to: "/trees/$id", params: { id: created.id } });
     } catch {
-      const trees = loadTrees();
-      const id = nextId(trees);
-      saveTrees([
-        ...trees,
-        {
-          id,
-          species: chosenSpecies,
-          candidates,
-          lat: gps.lat,
-          lng: gps.lng,
-          zone,
-          scans: [scan],
-        },
-      ]);
-      void navigate({ to: "/trees/$id", params: { id } });
+      // Nothing is written locally: a browser-only record would be overwritten on the next sync.
+      toast.error("Couldn't save this tree to Leafora.", {
+        description: "Your photos and notes are still here. Check your connection and retry.",
+        action: { label: "Retry", onClick: () => void save() },
+      });
+    } finally {
+      setSaving(false);
     }
   }
 
   return (
     <div>
       <PageHead
-        eyebrow="Guided AI Field Capture Protocol"
+        eyebrow="Guided field capture"
         title="Seven inputs feed the AI — three are compulsory to identify."
         intro="Leaf upper surface, bark, and whole tree crown are mandatory. Mobile leaf features are fed to TreeID for species classification and Plant-Health-Monitoring for disease detection."
       />
 
-      <div className="mx-auto grid max-w-7xl gap-12 px-5 md:grid-cols-12 md:px-10 pb-24">
-        {/* Left Column: Capture Inputs */}
-        <div className="space-y-12 md:col-span-7">
-          {/* Section 1: Photographs */}
-          <section>
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-3xl font-display">{t.photographsHeading}</h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Follow the camera guide for each required photo: leaf, bark, then whole crown.
-                  Health scoring uses those photos plus any field signs you select.
-                </p>
-                {nextRequired && (
-                  <p className="mt-3 rounded-sm border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-primary">
-                    Next guided shot: {nextRequired.label}. {nextRequired.cue}.
+      <div className="sheet">
+        <div className="shell grid gap-12 md:grid-cols-12">
+          {/* Left Column: Capture Inputs */}
+          <div className="space-y-12 md:col-span-7">
+            {/* Section 1: Photographs */}
+            <section>
+              <div className="flex flex-wrap items-end justify-between gap-4">
+                <div className="max-w-md">
+                  <h2 className="text-4xl">{t.photographsHeading}</h2>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Follow the camera guide for each required photo: leaf, bark, then whole crown.
+                    Health scoring uses those photos plus any field signs you select.
                   </p>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleQuickSampleLoad("healthy")}
-                  className="flex items-center gap-1.5 rounded border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/20 transition-colors"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Load healthy sample
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleQuickSampleLoad("stressed")}
-                  className="flex items-center gap-1.5 rounded border border-stressed/40 bg-stressed/10 px-3 py-1.5 text-xs font-medium text-stressed hover:bg-stressed/20 transition-colors"
-                >
-                  Load stressed sample
-                </button>
-              </div>
-            </div>
-            {photoError && (
-              <p role="alert" className="mt-3 text-xs text-destructive">
-                {photoError}
-              </p>
-            )}
-
-            <div className="mt-6 grid gap-4 sm:grid-cols-2">
-              {CAPTURE_INPUTS.map((inp, i) => (
-                <TreePhotoCapture
-                  key={inp.key}
-                  label={inp.label}
-                  cue={inp.cue}
-                  required={inp.required}
-                  index={i}
-                  previewUrl={photos[inp.key]}
-                  onFile={(file) => {
-                    void onFile(inp.key, file);
-                  }}
-                  onClear={() => {
-                    setPhotos((current) => {
-                      const next = { ...current };
-                      delete next[inp.key];
-                      return next;
-                    });
-                    setPhotoBlobs((current) => {
-                      const next = { ...current };
-                      delete next[inp.key];
-                      return next;
-                    });
-                    setAnalysed(false);
-                    setDiseaseResult(null);
-                  }}
-                />
-              ))}
-            </div>
-          </section>
-
-          {/* Section 2: Measurements & GPS */}
-          <section className="grid gap-6 sm:grid-cols-2 border-t pt-8">
-            <Field
-              label={t.girthLabel}
-              value={girth}
-              onChange={(v) => {
-                setGirth(v);
-                setAnalysed(false);
-                setDiseaseResult(null);
-              }}
-              error={girth !== "" && !(g > 0 && g < 2000) ? "Enter 1–2000 cm" : ""}
-            />
-            <Field
-              label={t.heightLabel}
-              value={height}
-              onChange={(v) => {
-                setHeight(v);
-                setAnalysed(false);
-                setDiseaseResult(null);
-              }}
-              error={height !== "" && !(h > 0 && h < 80) ? "Enter 1–80 m" : ""}
-            />
-
-            <label className="block sm:col-span-2">
-              <span className="eyebrow text-muted-foreground">{t.campusZoneLabel}</span>
-              <select
-                value={zone}
-                onChange={(e) => setZone(e.target.value)}
-                className="mt-2 w-full rounded-sm border border-input bg-card px-3 py-3 text-sm font-medium"
-              >
-                {(campusMeta?.zones ?? ZONES).map((z) => (
-                  <option key={z}>{z}</option>
-                ))}
-              </select>
-            </label>
-
-            <div className="rule pt-4 text-sm sm:col-span-2">
-              <span className="eyebrow text-muted-foreground">Auto-Captured Field Metadata</span>
-              <p className="mt-2 font-mono text-xs">
-                {gps
-                  ? `${gps.lat.toFixed(5)}°N, ${gps.lng.toFixed(5)}°E · ${gps.src}`
-                  : "Locating GPS…"}{" "}
-                · {stamp}
-              </p>
-              <button
-                type="button"
-                onClick={() => locate()}
-                className="mt-2 text-xs text-primary underline underline-offset-4"
-              >
-                Refresh GPS coordinates
-              </button>
-            </div>
-          </section>
-
-          {/* Section 3: Physical Field Observations */}
-          <section className="border-t pt-8">
-            <h2 className="text-3xl font-display">{t.fieldObservationsHeading}</h2>
-            <p className="mt-2 text-sm text-muted-foreground">
-              Select visible signs of pathology or structural stress — weighted alongside neural
-              network feature embeddings.
-            </p>
-            <div className="mt-6 flex flex-wrap gap-2">
-              {SYMPTOMS.map((s) => {
-                const on = symptoms.includes(s.key);
-                return (
-                  <button
-                    key={s.key}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => {
-                      setSymptoms(on ? symptoms.filter((x) => x !== s.key) : [...symptoms, s.key]);
-                      setAnalysed(false);
-                      setDiseaseResult(null);
-                    }}
-                    className={`rounded-full border px-4 py-2 text-xs font-medium transition-colors ${
-                      on
-                        ? "border-ink bg-ink text-ink-foreground shadow-xs"
-                        : "hover:border-foreground/60"
-                    }`}
-                  >
-                    {s.label}
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Section 4: Voice Notes & Remarks */}
-          <section className="border-t pt-8 space-y-4">
-            <VoiceNoteRecorder
-              onAudioRecorded={(url) => setVoiceNoteUrl(url)}
-              existingAudioUrl={voiceNoteUrl}
-            />
-            <div>
-              <label className="block text-xs font-medium text-muted-foreground">
-                Field Inspection Remarks (Optional)
-              </label>
-              <textarea
-                value={fieldRemarks}
-                onChange={(e) => setFieldRemarks(e.target.value)}
-                placeholder="e.g. Tree leans 8 degrees toward library walkway; root collar partially paved with asphalt."
-                rows={2}
-                className="mt-1 w-full rounded border bg-card p-3 text-sm font-sans"
-              />
-            </div>
-          </section>
-        </div>
-
-        {/* Right Column: AI Analysis Engine */}
-        <aside className="md:col-span-5">
-          <div className="sticky top-20 rounded-md border bg-card p-6 shadow-lift md:p-8 space-y-6">
-            <div className="flex items-center justify-between border-b pb-3">
-              <p className="eyebrow text-primary">Explainable AI Screening Engine</p>
-              <span className="rounded bg-emerald-100 dark:bg-emerald-950 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:text-emerald-300">
-                TreeID & PlantHealth
-              </span>
-            </div>
-
-            {!analysed ? (
-              <div className="space-y-6">
-                <div>
-                  <h3 className="text-3xl font-display">Ready for AI Screening</h3>
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    Add the 3 compulsory photos, then select any visible health indicators. The
-                    score uses both the photos and those indicators.
-                  </p>
+                  {nextRequired && (
+                    <p className="mt-3 rounded-sm border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-primary">
+                      Next guided shot: {nextRequired.label}. {nextRequired.cue}.
+                    </p>
+                  )}
                 </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleQuickSampleLoad("healthy")}
+                    className="flex items-center gap-1.5 rounded-xs border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/20 transition-colors"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Load healthy sample
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleQuickSampleLoad("stressed")}
+                    className="flex items-center gap-1.5 rounded-xs border border-stressed/40 bg-stressed/10 px-3 py-1.5 text-xs font-medium text-stressed hover:bg-stressed/20 transition-colors"
+                  >
+                    Load stressed sample
+                  </button>
+                </div>
+              </div>
+              {photoError && (
+                <p role="alert" className="mt-3 text-xs text-destructive">
+                  {photoError}
+                </p>
+              )}
 
-                <ul className="space-y-2 text-sm font-medium">
-                  {required.map((r) => (
+              <div className="mt-6 grid gap-4 sm:grid-cols-2">
+                {CAPTURE_INPUTS.map((inp, i) => (
+                  <TreePhotoCapture
+                    key={inp.key}
+                    label={inp.label}
+                    cue={inp.cue}
+                    required={inp.required}
+                    index={i}
+                    previewUrl={photos[inp.key]}
+                    onFile={(file) => void onFile(inp.key, file)}
+                    onClear={() => clearPhoto(inp.key)}
+                  />
+                ))}
+              </div>
+            </section>
+
+            {/* Section 2: Measurements & GPS */}
+            <section className="grid gap-6 sm:grid-cols-2 border-t pt-8">
+              <Field
+                label={t.girthLabel}
+                value={girth}
+                onChange={(v) => {
+                  setGirth(v);
+                  setAnalysed(false);
+                  setDiseaseResult(null);
+                }}
+                error={girth !== "" && !(g > 0 && g < 2000) ? "Enter 1–2000 cm" : ""}
+              />
+              <Field
+                label={t.heightLabel}
+                value={height}
+                onChange={(v) => {
+                  setHeight(v);
+                  setAnalysed(false);
+                  setDiseaseResult(null);
+                }}
+                error={height !== "" && !(h > 0 && h < 80) ? "Enter 1–80 m" : ""}
+              />
+
+              <label className="block sm:col-span-2">
+                <span className="eyebrow text-muted-foreground">{t.campusZoneLabel}</span>
+                <select
+                  value={zone}
+                  onChange={(e) => setZone(e.target.value)}
+                  className="mt-2 w-full rounded-sm border border-input bg-card px-3 py-3 text-sm font-medium"
+                >
+                  {(campusMeta?.zones ?? ZONES).map((z) => (
+                    <option key={z}>{z}</option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="rule pt-4 text-sm sm:col-span-2">
+                <span className="eyebrow text-muted-foreground">Auto-Captured Field Metadata</span>
+                <p className="mt-2 font-mono text-xs">
+                  {gps
+                    ? `${gps.lat.toFixed(5)}°N, ${gps.lng.toFixed(5)}°E · ${gps.src}`
+                    : "Locating GPS…"}{" "}
+                  · {stamp}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => locate()}
+                  className="mt-2 text-xs text-primary underline underline-offset-4"
+                >
+                  Refresh GPS coordinates
+                </button>
+              </div>
+            </section>
+
+            {/* Section 3: Physical Field Observations */}
+            <section className="border-t pt-8">
+              <h2 className="text-4xl">{t.fieldObservationsHeading}</h2>
+              <p className="mt-2 text-sm text-muted-foreground">
+                Select visible signs of pathology or structural stress — weighted alongside neural
+                network feature embeddings.
+              </p>
+              <div className="mt-6 flex flex-wrap gap-2">
+                {SYMPTOMS.map((s) => {
+                  const on = symptoms.includes(s.key);
+                  return (
+                    <button
+                      key={s.key}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => {
+                        setSymptoms(
+                          on ? symptoms.filter((x) => x !== s.key) : [...symptoms, s.key],
+                        );
+                        setAnalysed(false);
+                        setDiseaseResult(null);
+                      }}
+                      className={`rounded-full border px-4 py-2 text-xs font-medium transition-colors ${
+                        on
+                          ? "border-ink bg-ink text-ink-foreground shadow-xs"
+                          : "hover:border-foreground/60"
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Section 4: Voice Notes & Remarks */}
+            <section className="border-t pt-8 space-y-4">
+              <VoiceNoteRecorder
+                onAudioRecorded={(url) => setVoiceNoteUrl(url)}
+                existingAudioUrl={voiceNoteUrl}
+              />
+              <div>
+                <label className="block text-xs font-medium text-muted-foreground">
+                  Field Inspection Remarks (Optional)
+                </label>
+                <textarea
+                  value={fieldRemarks}
+                  onChange={(e) => setFieldRemarks(e.target.value)}
+                  placeholder="e.g. Tree leans 8 degrees toward library walkway; root collar partially paved with asphalt."
+                  rows={2}
+                  className="mt-1 w-full rounded-xs border bg-card p-3 text-sm font-sans"
+                />
+              </div>
+            </section>
+          </div>
+
+          {/* Right Column: AI Analysis Engine */}
+          <aside className="md:col-span-5">
+            <div className="sticky top-24 rounded-lg border bg-card p-6 shadow-lift md:p-8 space-y-6">
+              <div className="flex items-center justify-between border-b pb-3">
+                <p className="eyebrow text-primary">Explainable AI Screening Engine</p>
+                <span className="rounded-xs bg-healthy/12 px-2.5 py-1 text-xs font-semibold text-healthy">
+                  TreeID & PlantHealth
+                </span>
+              </div>
+
+              {!analysed ? (
+                <div className="space-y-6">
+                  <div>
+                    <h3 className="text-3xl font-display">Ready for AI Screening</h3>
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      Add the 3 compulsory photos, then select any visible health indicators. The
+                      score uses both the photos and those indicators.
+                    </p>
+                  </div>
+
+                  <ul className="space-y-2 text-sm font-medium">
+                    {required.map((r) => (
+                      <li
+                        key={r.key}
+                        className={
+                          photos[r.key]
+                            ? "text-healthy flex items-center gap-2"
+                            : "text-muted-foreground flex items-center gap-2"
+                        }
+                      >
+                        <span>{photos[r.key] ? "✓" : "○"}</span>
+                        <span>{r.label}</span>
+                      </li>
+                    ))}
                     <li
-                      key={r.key}
                       className={
-                        photos[r.key]
+                        measuresOk
                           ? "text-healthy flex items-center gap-2"
                           : "text-muted-foreground flex items-center gap-2"
                       }
                     >
-                      <span>{photos[r.key] ? "✓" : "○"}</span>
-                      <span>{r.label}</span>
+                      <span>{measuresOk ? "✓" : "○"}</span>
+                      <span>Girth and Height</span>
                     </li>
-                  ))}
-                  <li
-                    className={
-                      measuresOk
-                        ? "text-healthy flex items-center gap-2"
-                        : "text-muted-foreground flex items-center gap-2"
-                    }
-                  >
-                    <span>{measuresOk ? "✓" : "○"}</span>
-                    <span>Girth and Height</span>
-                  </li>
-                  <li
-                    className={
-                      gps
-                        ? "text-healthy flex items-center gap-2"
-                        : "text-muted-foreground flex items-center gap-2"
-                    }
-                  >
-                    <span>{gps ? "✓" : "○"}</span>
-                    <span>Campus GPS locked</span>
-                  </li>
-                </ul>
+                    <li
+                      className={
+                        gps
+                          ? "text-healthy flex items-center gap-2"
+                          : "text-muted-foreground flex items-center gap-2"
+                      }
+                    >
+                      <span>{gps ? "✓" : "○"}</span>
+                      <span>Campus GPS locked</span>
+                    </li>
+                  </ul>
 
-                <button
-                  disabled={!canAnalyse || analysing}
-                  onClick={() => void runAnalysis()}
-                  className="w-full rounded-sm bg-primary px-6 py-3.5 text-sm font-semibold text-primary-foreground shadow-lift transition-all hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {analysing ? "Reading uploaded photos…" : t.analyseButton}
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-6">
-                {/* Result Navigation Tabs */}
-                <div className="flex rounded border bg-muted/40 p-1 text-xs">
                   <button
-                    type="button"
-                    onClick={() => setActiveTab("health")}
-                    className={`flex-1 rounded py-1.5 font-medium transition-colors ${
-                      activeTab === "health"
-                        ? "bg-background text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
+                    disabled={!canAnalyse || analysing}
+                    onClick={() => void runAnalysis()}
+                    className="w-full rounded-sm bg-primary px-6 py-3.5 text-sm font-semibold text-primary-foreground shadow-lift transition-all hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    Health Screening
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("treeId")}
-                    className={`flex-1 rounded py-1.5 font-medium transition-colors ${
-                      activeTab === "treeId"
-                        ? "bg-background text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    TreeID Matches
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("gradcam")}
-                    className={`flex-1 rounded py-1.5 font-medium transition-colors ${
-                      activeTab === "gradcam"
-                        ? "bg-background text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    Grad-CAM
+                    {analysing ? "Reading uploaded photos…" : t.analyseButton}
                   </button>
                 </div>
+              ) : (
+                <div className="space-y-6">
+                  {/* Result Navigation Tabs */}
+                  <div className="flex rounded-xs border bg-muted/40 p-1 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("health")}
+                      className={`flex-1 rounded-xs py-1.5 font-medium transition-colors ${
+                        activeTab === "health"
+                          ? "bg-background text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      Health Screening
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("treeId")}
+                      className={`flex-1 rounded-xs py-1.5 font-medium transition-colors ${
+                        activeTab === "treeId"
+                          ? "bg-background text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      TreeID Matches
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("gradcam")}
+                      className={`flex-1 rounded-xs py-1.5 font-medium transition-colors ${
+                        activeTab === "gradcam"
+                          ? "bg-background text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      Grad-CAM
+                    </button>
+                  </div>
 
-                {/* Tab 1: Health Screening */}
-                {activeTab === "health" && (
-                  <div className="space-y-5">
-                    {/* Top-3 Species Candidate Selector */}
-                    <fieldset className="rounded-md border bg-background/50 p-4">
-                      <legend className="eyebrow text-muted-foreground px-1">
-                        {t.top3CandidatesTitle}
-                      </legend>
-                      <div className="space-y-2 mt-1">
-                        {treeIdResult.candidates.map((c) => (
-                          <label
-                            key={c.species.name}
-                            className={`flex cursor-pointer items-center justify-between rounded p-2 text-sm transition-colors ${
-                              chosenSpecies === c.species.name
-                                ? "bg-primary/10 font-semibold"
-                                : "hover:bg-muted"
-                            }`}
-                          >
-                            <div className="flex items-center gap-3">
-                              <input
-                                type="radio"
-                                name="speciesSelect"
-                                checked={chosenSpecies === c.species.name}
-                                onChange={() => setSelectedSpecies(c.species.name)}
-                                className="accent-primary"
-                              />
-                              <div>
-                                <span>{c.species.name}</span>
-                                {c.species.kannadaName && (
-                                  <span className="ml-2 text-xs text-muted-foreground font-normal">
-                                    {c.species.kannadaName}
-                                  </span>
-                                )}
-                                <p className="italic text-[11px] text-muted-foreground">
-                                  {c.species.scientific}
-                                </p>
-                              </div>
-                            </div>
-                            <span className="font-mono text-xs font-bold text-primary">
-                              {c.confidence}%
-                            </span>
-                          </label>
-                        ))}
-                      </div>
-                    </fieldset>
-
-                    {/* Overall Health Score Card */}
-                    <div className="flex items-end justify-between border-b pb-4">
-                      <div>
-                        <span className="eyebrow text-muted-foreground">{t.healthScoreTitle}</span>
-                        <div className="mt-1 flex items-baseline gap-3">
-                          <span className="font-display text-7xl font-bold leading-none">
-                            {screening.overallHealthScore}
-                          </span>
-                          <span className="text-sm text-muted-foreground">/ 100</span>
-                        </div>
-                      </div>
-                      <HealthBadge cat={screening.category} />
-                    </div>
-
-                    {/* Detected Pathogen Card */}
-                    <div className="rounded border bg-muted/30 p-3 text-xs space-y-1">
-                      <p className="text-muted-foreground">
-                        Score combines leaf, bark, and crown photo colour signals with the field
-                        indicators you selected
-                        {symptoms.length > 0 ? `: ${symptoms.length} selected.` : "."}
-                      </p>
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-foreground">
-                          Pathology: {screening.primaryDisease.commonName}
-                        </span>
-                        <span className="rounded bg-primary/10 px-2 py-0.5 font-mono text-[10px] text-primary">
-                          {screening.primaryDisease.severityLevel}
-                        </span>
-                      </div>
-                      <p className="text-muted-foreground font-serif italic">
-                        {screening.primaryDisease.pathogen}
-                      </p>
-                      <p className="text-muted-foreground pt-1">
-                        {screening.primaryDisease.description}
-                      </p>
-                    </div>
-
-                    {/* Organ Sub-Score Progress Bars */}
-                    <div className="space-y-2 text-xs">
-                      {(Object.keys(HEALTH_WEIGHTS) as (keyof typeof HEALTH_WEIGHTS)[]).map((k) => (
-                        <div key={k} className="flex items-center gap-3">
-                          <span className="w-28 capitalize font-medium">
-                            {k} · {HEALTH_WEIGHTS[k] * 100}%
-                          </span>
-                          <div className="h-2 flex-1 rounded-full bg-muted overflow-hidden">
-                            <div
-                              className={`h-full rounded-full transition-all ${
-                                screening.organScores[k] >= 80
-                                  ? "bg-healthy"
-                                  : screening.organScores[k] >= 60
-                                    ? "bg-watch"
-                                    : screening.organScores[k] >= 40
-                                      ? "bg-stressed"
-                                      : "bg-critical"
+                  {/* Tab 1: Health Screening */}
+                  {activeTab === "health" && (
+                    <div className="space-y-5">
+                      {/* Top-3 Species Candidate Selector */}
+                      <fieldset className="rounded-md border bg-background/50 p-4">
+                        <legend className="eyebrow text-muted-foreground px-1">
+                          {t.top3CandidatesTitle}
+                        </legend>
+                        <div className="space-y-2 mt-1">
+                          {treeIdResult.candidates.map((c) => (
+                            <label
+                              key={c.species.name}
+                              className={`flex cursor-pointer items-center justify-between rounded-xs p-2 text-sm transition-colors ${
+                                chosenSpecies === c.species.name
+                                  ? "bg-primary/10 font-semibold"
+                                  : "hover:bg-muted"
                               }`}
-                              style={{ width: `${screening.organScores[k]}%` }}
-                            />
+                            >
+                              <div className="flex items-center gap-3">
+                                <input
+                                  type="radio"
+                                  name="speciesSelect"
+                                  checked={chosenSpecies === c.species.name}
+                                  onChange={() => setSelectedSpecies(c.species.name)}
+                                  className="accent-primary"
+                                />
+                                <div>
+                                  <span>{c.species.name}</span>
+                                  {c.species.kannadaName && (
+                                    <span className="ml-2 text-xs text-muted-foreground font-normal">
+                                      {c.species.kannadaName}
+                                    </span>
+                                  )}
+                                  <p className="italic text-[11px] text-muted-foreground">
+                                    {c.species.scientific}
+                                  </p>
+                                </div>
+                              </div>
+                              <span className="font-mono text-xs font-bold text-primary">
+                                {c.confidence}%
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </fieldset>
+
+                      {/* Overall Health Score Card */}
+                      <div className="flex items-end justify-between border-b pb-4">
+                        <div>
+                          <span className="eyebrow text-muted-foreground">
+                            {t.healthScoreTitle}
+                          </span>
+                          <div className="mt-1 flex items-baseline gap-3">
+                            <span className="font-display text-7xl font-bold leading-none">
+                              {screening.overallHealthScore}
+                            </span>
+                            <span className="text-sm text-muted-foreground">/ 100</span>
                           </div>
-                          <span className="w-8 text-right font-mono font-semibold">
-                            {screening.organScores[k]}
+                        </div>
+                        <HealthBadge cat={screening.category} />
+                      </div>
+
+                      {/* Detected Pathogen Card */}
+                      <div className="rounded-xs border bg-muted/30 p-3 text-xs space-y-1">
+                        <p className="text-muted-foreground">
+                          Score combines leaf, bark, and crown photo colour signals with the field
+                          indicators you selected
+                          {symptoms.length > 0 ? `: ${symptoms.length} selected.` : "."}
+                        </p>
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-foreground">
+                            Pathology: {screening.primaryDisease.commonName}
+                          </span>
+                          <span className="rounded-xs bg-primary/10 px-2 py-0.5 font-mono text-[10px] text-primary">
+                            {screening.primaryDisease.severityLevel}
                           </span>
                         </div>
-                      ))}
-                    </div>
+                        <p className="text-muted-foreground font-serif italic">
+                          {screening.primaryDisease.pathogen}
+                        </p>
+                        <p className="text-muted-foreground pt-1">
+                          {screening.primaryDisease.description}
+                        </p>
+                      </div>
 
-                    {/* Care Plan */}
-                    <div className="rounded-md border bg-background/50 p-4 space-y-2 text-xs">
-                      <span className="eyebrow text-muted-foreground">{t.carePlanTitle}</span>
-                      <ul className="list-disc space-y-1.5 pl-4 text-foreground">
-                        {screening.carePlan.map((step, idx) => (
-                          <li
-                            key={idx}
-                            className={
-                              idx === 0 && screening.arboristFlagNeeded
-                                ? "font-bold text-critical"
-                                : ""
-                            }
-                          >
-                            {step}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
+                      {/* Organ Sub-Score Progress Bars */}
+                      <div className="space-y-2 text-xs">
+                        {(Object.keys(HEALTH_WEIGHTS) as (keyof typeof HEALTH_WEIGHTS)[]).map(
+                          (k) => (
+                            <div key={k} className="flex items-center gap-3">
+                              <span className="w-28 capitalize font-medium">
+                                {k} · {HEALTH_WEIGHTS[k] * 100}%
+                              </span>
+                              <div className="h-2 flex-1 rounded-full bg-muted overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full transition-all ${
+                                    screening.organScores[k] >= 80
+                                      ? "bg-healthy"
+                                      : screening.organScores[k] >= 60
+                                        ? "bg-watch"
+                                        : screening.organScores[k] >= 40
+                                          ? "bg-stressed"
+                                          : "bg-critical"
+                                  }`}
+                                  style={{ width: `${screening.organScores[k]}%` }}
+                                />
+                              </div>
+                              <span className="w-8 text-right font-mono font-semibold">
+                                {screening.organScores[k]}
+                              </span>
+                            </div>
+                          ),
+                        )}
+                      </div>
 
-                    {/* Carbon Estimate Summary */}
-                    <div className="rounded border bg-muted/20 p-3 text-xs space-y-1">
-                      <span className="eyebrow text-muted-foreground">{t.carbonEstimateTitle}</span>
-                      <p className="font-mono text-foreground font-semibold">
-                        {eco.co2StoredKg.toLocaleString()} kg CO₂e · {eco.totalCarbonKg} kg C ·{" "}
-                        {eco.totalBiomassKg} kg Biomass
-                      </p>
-                      <p className="text-[11px] text-muted-foreground">
-                        Annual O₂: {eco.annualOxygenKg} kg/yr (supports {eco.peopleOxygenSupported}{" "}
-                        people)
-                      </p>
-                    </div>
-                  </div>
-                )}
+                      {/* Care Plan */}
+                      <div className="rounded-md border bg-background/50 p-4 space-y-2 text-xs">
+                        <span className="eyebrow text-muted-foreground">{t.carePlanTitle}</span>
+                        <ul className="list-disc space-y-1.5 pl-4 text-foreground">
+                          {screening.carePlan.map((step, idx) => (
+                            <li
+                              key={idx}
+                              className={
+                                idx === 0 && screening.arboristFlagNeeded
+                                  ? "font-bold text-critical"
+                                  : ""
+                              }
+                            >
+                              {step}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
 
-                {/* Tab 2: TreeID Morphological Analysis */}
-                {activeTab === "treeId" && (
-                  <LeafSegmentationView
-                    features={treeIdResult.extractedFeatures}
-                    speciesName={chosenSpecies}
-                  />
-                )}
-
-                {/* Tab 3: Grad-CAM Explainable AI Heatmap */}
-                {activeTab === "gradcam" && (
-                  <div className="space-y-4">
-                    <div>
-                      <h4 className="text-sm font-bold">Grad-CAM Neural Attention Heatmap</h4>
-                      <p className="text-xs text-muted-foreground">
-                        Focal red/orange attention spots indicate regions triggering disease
-                        classification.
-                      </p>
+                      {/* Carbon Estimate Summary */}
+                      <div className="rounded-xs border bg-muted/20 p-3 text-xs space-y-1">
+                        <span className="eyebrow text-muted-foreground">
+                          {t.carbonEstimateTitle}
+                        </span>
+                        <p className="font-mono text-foreground font-semibold">
+                          {eco.co2StoredKg.toLocaleString()} kg CO₂e · {eco.totalCarbonKg} kg C ·{" "}
+                          {eco.totalBiomassKg} kg Biomass
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Annual O₂: {eco.annualOxygenKg} kg/yr (supports{" "}
+                          {eco.peopleOxygenSupported} people)
+                        </p>
+                      </div>
                     </div>
-                    <GradCamOverlay
-                      imageSrc={photos.leafFront}
-                      points={screening.gradCamAttentionPoints}
-                      diseaseName={screening.primaryDisease.commonName}
-                      severity={screening.primaryDisease.severityLevel}
+                  )}
+
+                  {/* Tab 2: TreeID Morphological Analysis */}
+                  {activeTab === "treeId" && (
+                    <LeafSegmentationView
+                      features={treeIdResult.extractedFeatures}
+                      speciesName={chosenSpecies}
                     />
-                  </div>
-                )}
+                  )}
 
-                {/* Action to Log on Campus Map */}
-                <button
-                  onClick={save}
-                  className="w-full rounded-sm bg-ink px-6 py-3.5 text-sm font-semibold text-ink-foreground shadow-lift transition-all hover:bg-primary hover:text-primary-foreground"
-                >
-                  {t.logOnMapButton}
-                </button>
-                <p className="text-center text-[11px] text-muted-foreground">
-                  Proactive screening record — structural and chemical interventions require
-                  arborist review.
-                </p>
-              </div>
-            )}
-          </div>
-        </aside>
+                  {/* Tab 3: Grad-CAM Explainable AI Heatmap */}
+                  {activeTab === "gradcam" && (
+                    <div className="space-y-4">
+                      <div>
+                        <h4 className="text-sm font-bold">Grad-CAM Neural Attention Heatmap</h4>
+                        <p className="text-xs text-muted-foreground">
+                          Focal red/orange attention spots indicate regions triggering disease
+                          classification.
+                        </p>
+                      </div>
+                      <GradCamOverlay
+                        imageSrc={photos.leafFront}
+                        points={screening.gradCamAttentionPoints}
+                        diseaseName={screening.primaryDisease.commonName}
+                        severity={screening.primaryDisease.severityLevel}
+                      />
+                    </div>
+                  )}
+
+                  {/* Action to Log on Campus Map */}
+                  <button
+                    type="button"
+                    onClick={() => void save()}
+                    disabled={saving}
+                    aria-busy={saving}
+                    className="press w-full rounded-sm bg-ink px-6 py-3.5 text-sm font-semibold text-ink-foreground shadow-lift disabled:opacity-70 [@media(hover:hover)]:hover:bg-primary [@media(hover:hover)]:hover:text-primary-foreground"
+                  >
+                    {saving ? "Saving to the campus map…" : t.logOnMapButton}
+                  </button>
+                  <p className="text-center text-[11px] text-muted-foreground">
+                    Proactive screening record — structural and chemical interventions require
+                    arborist review.
+                  </p>
+                </div>
+              )}
+            </div>
+          </aside>
+        </div>
       </div>
     </div>
   );

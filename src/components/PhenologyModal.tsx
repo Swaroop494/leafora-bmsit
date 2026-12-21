@@ -70,7 +70,10 @@ export function PhenologyModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs overflow-y-auto">
+    <div
+      data-lenis-prevent
+      className="modal-veil fixed inset-0 z-50 flex items-center justify-center p-4  overflow-y-auto"
+    >
       <div className="relative my-8 w-full max-w-4xl rounded-lg border bg-card p-6 md:p-8 shadow-2xl">
         <button
           onClick={onClose}
@@ -138,7 +141,7 @@ export function PhenologyModal({
                   value={observer}
                   onChange={(e) => setObserver(e.target.value)}
                   placeholder="Student or staff name"
-                  className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-xs border bg-background px-3 py-2 text-sm"
                 />
               </div>
 
@@ -149,7 +152,7 @@ export function PhenologyModal({
                 <select
                   value={phase}
                   onChange={(e) => setPhase(e.target.value as Phenophase)}
-                  className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-xs border bg-background px-3 py-2 text-sm"
                 >
                   {Object.entries(PHENOPHASE_LABELS).map(([k, v]) => (
                     <option key={k} value={k}>
@@ -182,7 +185,7 @@ export function PhenologyModal({
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="e.g. Heavy bee activity around blossoms"
-                  className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-xs border bg-background px-3 py-2 text-sm"
                 />
               </div>
             </div>
@@ -232,7 +235,7 @@ export function PhenologyModal({
                         {phases.map((p) => (
                           <span
                             key={p}
-                            className={`rounded px-1 py-0.5 text-[9px] font-semibold leading-tight ${PHENOPHASE_LABELS[p].color}`}
+                            className={`rounded-xs px-1 py-0.5 text-[9px] font-semibold leading-tight ${PHENOPHASE_LABELS[p].color}`}
                             title={PHENOPHASE_LABELS[p].desc}
                           >
                             {PHENOPHASE_LABELS[p].label}
@@ -246,7 +249,7 @@ export function PhenologyModal({
             </div>
 
             {/* Phenophase Legend */}
-            <div className="rounded border bg-background/50 p-4">
+            <div className="rounded-xs border bg-background/50 p-4">
               <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                 Phenophase Legend
               </h4>
@@ -270,7 +273,7 @@ export function PhenologyModal({
                   phenophase!
                 </p>
               ) : (
-                <div className="divide-y rounded border bg-card">
+                <div className="divide-y rounded-xs border bg-card">
                   {observations.slice(0, 4).map((obs) => (
                     <div key={obs.id} className="flex items-center justify-between p-3 text-xs">
                       <div className="space-y-0.5">
@@ -284,7 +287,7 @@ export function PhenologyModal({
                       </div>
                       <div className="flex items-center gap-3">
                         <span
-                          className={`rounded px-2 py-0.5 text-[10px] font-semibold ${PHENOPHASE_LABELS[obs.observedPhase]?.color || "bg-muted"}`}
+                          className={`rounded-xs px-2 py-0.5 text-[10px] font-semibold ${PHENOPHASE_LABELS[obs.observedPhase]?.color || "bg-muted"}`}
                         >
                           {PHENOPHASE_LABELS[obs.observedPhase]?.label || obs.observedPhase} ·{" "}
                           {obs.intensityPercentage}%

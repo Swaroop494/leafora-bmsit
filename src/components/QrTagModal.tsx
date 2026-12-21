@@ -21,7 +21,10 @@ export function QrTagModal({ tree, isOpen, onClose }: QrTagModalProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+    <div
+      data-lenis-prevent
+      className="modal-veil fixed inset-0 z-50 flex items-center justify-center p-4 "
+    >
       <div className="relative w-full max-w-md rounded-lg border bg-card p-6 shadow-2xl">
         <button
           onClick={onClose}
@@ -44,7 +47,7 @@ export function QrTagModal({ tree, isOpen, onClose }: QrTagModalProps) {
               </p>
               <h3 className="font-display text-2xl font-bold tracking-tight">Leafora Tree Tag</h3>
             </div>
-            <span className="rounded bg-emerald-900 px-2 py-1 font-mono text-xs font-bold text-white">
+            <span className="rounded-xs bg-emerald-900 px-2 py-1 font-mono text-xs font-bold text-white">
               {tree.id}
             </span>
           </div>
@@ -70,7 +73,7 @@ export function QrTagModal({ tree, isOpen, onClose }: QrTagModalProps) {
 
           {/* Metrics Footer */}
           <div className="mt-5 grid grid-cols-3 gap-2 border-t-2 border-stone-800 pt-3 text-center">
-            <div className="rounded bg-stone-100 p-1.5">
+            <div className="rounded-xs bg-stone-100 p-1.5">
               <span className="block text-[9px] uppercase tracking-wider text-stone-500">
                 Carbon Bank
               </span>
@@ -78,7 +81,7 @@ export function QrTagModal({ tree, isOpen, onClose }: QrTagModalProps) {
                 {carbon.co2Kg.toFixed(0)} kg
               </span>
             </div>
-            <div className="rounded bg-stone-100 p-1.5">
+            <div className="rounded-xs bg-stone-100 p-1.5">
               <span className="block text-[9px] uppercase tracking-wider text-stone-500">
                 Girth / Ht
               </span>
@@ -86,7 +89,7 @@ export function QrTagModal({ tree, isOpen, onClose }: QrTagModalProps) {
                 {scan.girthCm}cm / {scan.heightM}m
               </span>
             </div>
-            <div className="rounded bg-stone-100 p-1.5">
+            <div className="rounded-xs bg-stone-100 p-1.5">
               <span className="block text-[9px] uppercase tracking-wider text-stone-500">
                 Status
               </span>

@@ -172,14 +172,14 @@ export function TreePhotoCapture({
         <img src={previewUrl} alt={label} className="absolute inset-0 h-full w-full object-cover" />
       ) : (
         <span
-          className="absolute inset-6 flex items-center justify-center rounded border border-dashed border-foreground/20 text-xs text-muted-foreground/50"
+          className="absolute inset-6 flex items-center justify-center rounded-xs border border-dashed border-foreground/20 text-xs text-muted-foreground/50"
           aria-hidden="true"
         >
           Take or upload a photo
         </span>
       )}
 
-      <div className="relative space-y-2 rounded-sm bg-background/90 p-2 backdrop-blur-xs">
+      <div className="relative space-y-2 rounded-xs bg-card/92 px-3 py-2 backdrop-blur-md">
         <span className="eyebrow block text-muted-foreground">
           0{index + 1} ·{" "}
           {required ? <span className="font-semibold text-primary">Required</span> : "Optional"}
@@ -297,7 +297,7 @@ export function TreePhotoCapture({
               )}
             </div>
             {cameraError && (
-              <p className="absolute inset-x-3 top-20 rounded bg-black/70 px-2 py-1 text-xs text-white">
+              <p className="absolute inset-x-3 top-20 rounded-xs bg-black/70 px-2 py-1 text-xs text-white">
                 {cameraError}
               </p>
             )}

@@ -7,11 +7,11 @@ interface AdoptionModalProps {
   tree: Tree;
   isOpen: boolean;
   onClose: () => void;
-  onAdopt: (stewardName: string) => void;
+  onAdopt: (stewardName: string) => Promise<boolean>;
   onAddStewardshipLog: (
     action: "watering" | "mulching" | "pruning" | "compost" | "observation",
     notes: string,
-  ) => void;
+  ) => Promise<boolean>;
 }
 
 export function AdoptionModal({
@@ -34,17 +34,16 @@ export function AdoptionModal({
   const sp = speciesInfo(tree.species);
   const scan = latest(tree);
 
-  function handleAdoptSubmit(e: React.FormEvent) {
+  async function handleAdoptSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!stewardName.trim()) return;
-    onAdopt(stewardName.trim());
-    setIsEditing(false);
+    if (await onAdopt(stewardName.trim())) setIsEditing(false);
   }
 
-  function handleLogSubmit(e: React.FormEvent) {
+  async function handleLogSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!logNotes.trim()) return;
-    onAddStewardshipLog(actionType, logNotes.trim());
+    if (!(await onAddStewardshipLog(actionType, logNotes.trim()))) return;
     setLogSuccess(true);
     setTimeout(() => {
       setLogSuccess(false);
@@ -53,7 +52,10 @@ export function AdoptionModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs overflow-y-auto">
+    <div
+      data-lenis-prevent
+      className="modal-veil fixed inset-0 z-50 flex items-center justify-center p-4  overflow-y-auto"
+    >
       <div className="relative my-8 w-full max-w-2xl rounded-lg border bg-card p-6 md:p-8 shadow-2xl">
         <button
           onClick={onClose}
@@ -94,7 +96,7 @@ export function AdoptionModal({
                 value={stewardName}
                 onChange={(e) => setStewardName(e.target.value)}
                 placeholder="e.g. Swaroop Patil or CSE Eco-Club"
-                className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm"
+                className="mt-1 w-full rounded-xs border bg-background px-3 py-2 text-sm"
               />
             </div>
             <div className="pt-2">
@@ -167,7 +169,7 @@ export function AdoptionModal({
                           "watering" | "mulching" | "pruning" | "compost" | "observation",
                       )
                     }
-                    className="mt-1 w-full rounded border bg-background px-2.5 py-1.5 text-xs"
+                    className="mt-1 w-full rounded-xs border bg-background px-2.5 py-1.5 text-xs"
                   >
                     <option value="watering">Watering (50L+)</option>
                     <option value="mulching">Root Mulching</option>
@@ -184,12 +186,12 @@ export function AdoptionModal({
                       value={logNotes}
                       onChange={(e) => setLogNotes(e.target.value)}
                       placeholder="e.g. Deep watered base; no pest holes noticed"
-                      className="flex-1 rounded border bg-background px-2.5 py-1.5 text-xs"
+                      className="flex-1 rounded-xs border bg-background px-2.5 py-1.5 text-xs"
                     />
                     <button
                       type="submit"
                       disabled={logSuccess}
-                      className="rounded bg-primary px-3 py-1.5 text-xs text-primary-foreground hover:bg-primary/90"
+                      className="rounded-xs bg-primary px-3 py-1.5 text-xs text-primary-foreground hover:bg-primary/90"
                     >
                       {logSuccess ? <Check className="h-3.5 w-3.5" /> : "Log Care"}
                     </button>
@@ -205,7 +207,7 @@ export function AdoptionModal({
                     {tree.stewardshipLog.map((entry) => (
                       <div
                         key={entry.id}
-                        className="flex items-center justify-between rounded bg-card p-2 text-xs"
+                        className="flex items-center justify-between rounded-xs bg-card p-2 text-xs"
                       >
                         <div className="flex items-center gap-2">
                           <Droplets className="h-3.5 w-3.5 text-blue-500" />
