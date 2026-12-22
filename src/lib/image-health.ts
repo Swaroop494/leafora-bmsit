@@ -1,16 +1,14 @@
 /**
- * Pixel-based tree health screening from uploaded field photos.
- * Scores leaf, bark, and crown images by colour ratios (green, chlorosis,
- * necrosis, dark lesions, canopy cover) and maps those signals onto the
- * existing Plant-Health-Monitoring disease and care-plan pipeline.
+ * Tree health screening from field photos. The leaf is judged by the recognition model on the
+ * API; bark and crown are scored here by colour (green, chlorosis, necrosis, dark lesions).
  */
 
 import {
   DISEASE_DATABASE,
-  generateGradCamPoints,
   screenTreeHealth,
   type DiseaseDetectionResult,
 } from "./disease-detection";
+import type { LeafAnalysis } from "./leaf-ai";
 import type { PhotoKey, SymptomKey } from "./trees";
 
 export interface ColourRatios {
@@ -197,18 +195,41 @@ export async function extractPhotoHealthSignals(
   return signals;
 }
 
+/** Leaf score from the model's probability that the leaf is diseased. */
+export function leafScoreFromProbability(diseased: number): number {
+  return clampScore(100 - diseased * 65);
+}
+
+/**
+ * Combine photo evidence with ticked symptoms. When the leaf model has run, it decides whether
+ * the leaf is unwell; leaf colour then only suggests which condition it looks like.
+ */
 export function scoreHealthFromSignals(
   signals: PhotoHealthSignals,
   manualSymptoms: SymptomKey[] = [],
-  imageSeed = "uploaded-tree-photos",
+  diseasedProbability?: number,
 ): DiseaseDetectionResult {
-  const inferred = inferSymptomsFromSignals(signals);
+  const modelRan = diseasedProbability !== undefined;
+  const leafUnwell = modelRan && diseasedProbability > 0.5;
+  let inferred = inferSymptomsFromSignals(signals);
+  if (modelRan) {
+    inferred = inferred.filter((s) => s !== "leafSpot" && s !== "yellowing");
+    if (leafUnwell) {
+      const colour = signals.leaf;
+      inferred.push(
+        colour && colour.yellow > colour.brown + colour.dark ? "yellowing" : "leafSpot",
+      );
+    }
+  }
   const symptoms = mergeSymptoms(manualSymptoms, inferred);
-  const baseline = screenTreeHealth(symptoms, imageSeed);
+  const baseline = screenTreeHealth(symptoms);
 
   const organScores = { ...baseline.organScores };
-  if (signals.leaf)
+  if (modelRan) {
+    organScores.leaf = Math.min(organScores.leaf, leafScoreFromProbability(diseasedProbability));
+  } else if (signals.leaf) {
     organScores.leaf = Math.min(organScores.leaf, leafScoreFromRatios(signals.leaf));
+  }
   if (signals.bark)
     organScores.trunk = Math.min(organScores.trunk, barkScoreFromRatios(signals.bark));
   if (signals.crown)
@@ -223,7 +244,12 @@ export function scoreHealthFromSignals(
   const category = categoryFromScore(overallHealthScore);
 
   let primaryDisease = baseline.primaryDisease;
-  if (signals.leaf && signals.leaf.pale > 0.18 && signals.leaf.green < 0.5) {
+  if (
+    signals.leaf &&
+    signals.leaf.pale > 0.18 &&
+    signals.leaf.green < 0.5 &&
+    (!modelRan || leafUnwell)
+  ) {
     primaryDisease = DISEASE_DATABASE["powderyMildew"] ?? primaryDisease;
   } else if (inferred.includes("dieback") || inferred.includes("sparse")) {
     primaryDisease = DISEASE_DATABASE["crownDieback"] ?? primaryDisease;
@@ -261,20 +287,21 @@ export function scoreHealthFromSignals(
     category,
     organScores,
     carePlan,
-    gradCamAttentionPoints: generateGradCamPoints(primaryDisease.id, imageSeed),
     arboristFlagNeeded: category === "Critical" || primaryDisease.severityLevel === "Severe",
   };
 }
 
+/** Score a tree from its photos, the leaf model's result and any ticked symptoms. */
 export async function screenTreeHealthFromPhotos(
   photos: Partial<Record<PhotoKey, string>>,
-  manualSymptoms: SymptomKey[] = [],
+  manualSymptoms: SymptomKey[],
+  /** Null when the model is unavailable: the leaf is then scored by colour alone. */
+  leaf: Pick<LeafAnalysis, "diseasedProbability" | "leafColour"> | null,
 ): Promise<DiseaseDetectionResult> {
   const signals = await extractPhotoHealthSignals(photos);
-  const seed = Object.values(photos)
-    .map((url) => url.slice(-48))
-    .join("|");
-  return scoreHealthFromSignals(signals, manualSymptoms, seed || "uploaded-tree-photos");
+  if (!leaf) return scoreHealthFromSignals(signals, manualSymptoms);
+  signals.leaf = { ...leaf.leafColour, sampled: 1 };
+  return scoreHealthFromSignals(signals, manualSymptoms, leaf.diseasedProbability);
 }
 
 export function isSupportedImageFile(file: File): boolean {
@@ -311,86 +338,16 @@ export async function compressImageFile(
   }
 }
 
-function fillCanvas(
-  width: number,
-  height: number,
-  paint: (ctx: CanvasRenderingContext2D) => void,
-): string {
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return "";
-  paint(ctx);
-  return canvas.toDataURL("image/jpeg", 0.9);
-}
-
-/** Local sample photos so demo screening can run without remote CORS images. */
-export function makeSampleTreePhotos(
-  kind: "healthy" | "stressed" = "healthy",
-): Record<"leafFront" | "bark" | "whole", string> {
-  const leafFront = fillCanvas(640, 480, (ctx) => {
-    ctx.fillStyle = kind === "healthy" ? "#1f4d28" : "#6a6230";
-    ctx.fillRect(0, 0, 640, 480);
-    ctx.fillStyle = kind === "healthy" ? "#2f8a3a" : "#b7b24a";
-    ctx.beginPath();
-    ctx.ellipse(320, 240, 170, 210, 0.2, 0, Math.PI * 2);
-    ctx.fill();
-    if (kind === "stressed") {
-      ctx.fillStyle = "#6b3a1f";
-      for (const [x, y, r] of [
-        [250, 180, 18],
-        [360, 220, 22],
-        [300, 310, 16],
-        [390, 280, 14],
-      ] as const) {
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-  });
-
-  const bark = fillCanvas(640, 480, (ctx) => {
-    ctx.fillStyle = kind === "healthy" ? "#6b4a32" : "#4a3426";
-    ctx.fillRect(0, 0, 640, 480);
-    ctx.strokeStyle = "#3b281c";
-    ctx.lineWidth = 6;
-    for (let x = 40; x < 640; x += 46) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.bezierCurveTo(x + 12, 160, x - 10, 320, x + 8, 480);
-      ctx.stroke();
-    }
-    if (kind === "stressed") {
-      ctx.fillStyle = "#1a120c";
-      ctx.beginPath();
-      ctx.arc(280, 210, 28, 0, Math.PI * 2);
-      ctx.arc(360, 300, 22, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  });
-
-  const whole = fillCanvas(640, 480, (ctx) => {
-    ctx.fillStyle = "#87b7d9";
-    ctx.fillRect(0, 0, 640, 480);
-    ctx.fillStyle = "#5a7d3a";
-    ctx.fillRect(0, 360, 640, 120);
-    ctx.fillStyle = "#6a4a30";
-    ctx.fillRect(304, 250, 32, 140);
-    ctx.fillStyle = kind === "healthy" ? "#2f7d38" : "#8a7a3a";
-    ctx.beginPath();
-    ctx.ellipse(
-      320,
-      190,
-      kind === "healthy" ? 170 : 110,
-      kind === "healthy" ? 130 : 80,
-      0,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
-  });
-
-  return { leafFront, bark, whole };
-}
+/** Real, openly licensed photos for trying the capture flow. Credits: public/samples/CREDITS.md */
+export const SAMPLE_PHOTOS = {
+  healthy: {
+    leafFront: "/samples/healthy-leaf.jpg",
+    bark: "/samples/bark.jpg",
+    whole: "/samples/crown.jpg",
+  },
+  stressed: {
+    leafFront: "/samples/diseased-leaf.jpg",
+    bark: "/samples/bark.jpg",
+    whole: "/samples/crown.jpg",
+  },
+} as const;

@@ -1,12 +1,6 @@
 /**
- * Plant-Health-Monitoring: Deep Learning-Based Plant Disease Detection & Health Screening
- * Based on CodeByPinar/Plant-Health-Monitoring & PlantVillage benchmark datasets.
- *
- * Implements:
- * 1. Multi-class pathological disease classifier (leaves, trunk, crown).
- * 2. Grad-CAM / Attention map generation: coordinate heatmaps marking lesion foci.
- * 3. Severity assessment: Mild, Moderate, Severe.
- * 4. Actionable organic & arborist care plans tailored to tropical/campus urban trees.
+ * Condition reference data, plus the rules that turn observed symptoms into organ scores
+ * and a care plan. Photo evidence is added in image-health.ts.
  */
 
 export interface DiseaseClass {
@@ -228,20 +222,10 @@ export const DISEASE_DATABASE: Record<string, DiseaseClass> = {
   },
 };
 
-export interface GradCamPoint {
-  x: number; // percentage (0-100)
-  y: number; // percentage (0-100)
-  radius: number; // percentage radius (5-25)
-  intensity: number; // 0.0 - 1.0 (heat value)
-  label: string;
-}
-
 export interface DiseaseDetectionResult {
   primaryDisease: DiseaseClass;
-  secondaryDiseases: { disease: DiseaseClass; confidence: number }[];
   overallHealthScore: number;
   category: "Healthy" | "Watch" | "Stressed" | "Critical";
-  gradCamAttentionPoints: GradCamPoint[];
   organScores: {
     leaf: number;
     trunk: number;
@@ -252,100 +236,11 @@ export interface DiseaseDetectionResult {
   arboristFlagNeeded: boolean;
 }
 
-/**
- * Generates explainable Grad-CAM attention heatmap coordinates based on detected disease foci.
- */
-export function generateGradCamPoints(diseaseId: string, seed: string): GradCamPoint[] {
-  let h = 0;
-  for (let i = 0; i < seed.length; i++) {
-    h = (h * 33 + seed.charCodeAt(i)) >>> 0;
-  }
-
-  if (diseaseId === "healthy") {
-    // For healthy leaves, attention centers on venation and central leaf lamina
-    return [
-      { x: 50, y: 48, radius: 24, intensity: 0.85, label: "Uniform chlorophyll distribution" },
-      { x: 38, y: 35, radius: 18, intensity: 0.65, label: "Primary venation vascular flow" },
-      { x: 62, y: 62, radius: 16, intensity: 0.55, label: "Intact epidermal margin" },
-    ];
-  }
-
-  if (diseaseId === "earlyLeafSpot") {
-    return [
-      {
-        x: 35 + (h % 15),
-        y: 40 + ((h >> 2) % 20),
-        radius: 16,
-        intensity: 0.95,
-        label: "Primary necrotic lesion focus",
-      },
-      {
-        x: 58 + ((h >> 3) % 15),
-        y: 30 + ((h >> 4) % 18),
-        radius: 14,
-        intensity: 0.88,
-        label: "Chlorotic halo boundary",
-      },
-      {
-        x: 45 + ((h >> 5) % 15),
-        y: 65 + ((h >> 6) % 15),
-        radius: 12,
-        intensity: 0.72,
-        label: "Secondary fungal spot",
-      },
-      { x: 70, y: 55, radius: 10, intensity: 0.6, label: "Leaf margin necrosis" },
-    ];
-  }
-
-  if (diseaseId === "powderyMildew") {
-    return [
-      { x: 48, y: 42, radius: 28, intensity: 0.92, label: "Superficial mycelium cluster" },
-      { x: 30, y: 60, radius: 20, intensity: 0.8, label: "Foliar distortion zone" },
-      { x: 68, y: 35, radius: 22, intensity: 0.75, label: "Conidial spore dusting" },
-    ];
-  }
-
-  if (diseaseId === "bacterialBlight") {
-    return [
-      { x: 42, y: 48, radius: 22, intensity: 0.96, label: "Angular water-soaked lesion" },
-      { x: 60, y: 35, radius: 18, intensity: 0.89, label: "Vein-limited necrosis margin" },
-      { x: 28, y: 62, radius: 15, intensity: 0.76, label: "Secondary bacterial focus" },
-    ];
-  }
-
-  if (diseaseId === "rust") {
-    return [
-      { x: 52, y: 45, radius: 18, intensity: 0.94, label: "Uredinial rust pustule" },
-      { x: 38, y: 38, radius: 14, intensity: 0.82, label: "Active spore release cluster" },
-      { x: 64, y: 58, radius: 15, intensity: 0.78, label: "Foliar chlorosis surrounding pustule" },
-    ];
-  }
-
-  if (diseaseId === "trunkBorer" || diseaseId === "oozingSap") {
-    return [
-      { x: 50, y: 55, radius: 25, intensity: 0.98, label: "Larval gallery entrance & sap weep" },
-      { x: 45, y: 32, radius: 18, intensity: 0.84, label: "Bark fissure & cambium breakdown" },
-      { x: 58, y: 72, radius: 16, intensity: 0.7, label: "Frass accumulation zone" },
-    ];
-  }
-
-  // Default attention pattern
-  return [
-    { x: 45, y: 48, radius: 22, intensity: 0.85, label: "Pathological lesion cluster" },
-    { x: 62, y: 35, radius: 16, intensity: 0.75, label: "Stress-induced pigment loss" },
-  ];
-}
-
-/**
- * Screen health using the Plant-Health-Monitoring pipeline.
- * Evaluates both visual image inference and physical symptom checkboxes.
- */
+/** Score health from ticked symptoms alone. */
 export function screenTreeHealth(
   activeSymptoms: string[],
-  imageSeed = "sample",
   forcedDiseaseId?: string,
 ): DiseaseDetectionResult {
-  // Determine primary disease from symptoms or image seed
   let primaryId = "healthy";
 
   if (forcedDiseaseId && DISEASE_DATABASE[forcedDiseaseId]) {
@@ -421,23 +316,10 @@ export function screenTreeHealth(
     plan.unshift("URGENT: Flagged for certified arborist on-site review within 7 days.");
   }
 
-  const gradCamAttentionPoints = generateGradCamPoints(primaryDisease.id, imageSeed);
-
-  // Secondary diseases with lower confidence
-  const secondaries = Object.values(DISEASE_DATABASE)
-    .filter((d) => d.id !== primaryDisease.id && d.id !== "healthy")
-    .slice(0, 2)
-    .map((d, idx) => ({
-      disease: d,
-      confidence: idx === 0 ? 18 : 9,
-    }));
-
   return {
     primaryDisease,
-    secondaryDiseases: secondaries,
     overallHealthScore: totalScore,
     category,
-    gradCamAttentionPoints,
     organScores,
     carePlan: plan,
     arboristFlagNeeded: category === "Critical" || primaryDisease.severityLevel === "Severe",

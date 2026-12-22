@@ -1,6 +1,7 @@
 // Campus tree domain types, allometric/health rules, and API/cache helpers.
 // Sample trees are seeded on the backend (server/scripts/seed.py) inside the real PostGIS campus boundary.
 import { apiFetch } from "./auth";
+import type { ScanAnalysis } from "./leaf-ai";
 import { CAMPUS_TREE_CATALOG } from "./tree-id";
 import { screenTreeHealth } from "./disease-detection";
 import { calculateEcosystemBenefits } from "./ecosystem-calculator";
@@ -24,6 +25,9 @@ export const SPECIES: SpeciesInfo[] = CAMPUS_TREE_CATALOG.map((c) => ({
   woodDensity: c.woodDensity,
   native: c.native,
 }));
+
+/** Typical tropical hardwood (g/cm³), for trees whose species isn't in the catalogue. */
+const DEFAULT_WOOD_DENSITY = 0.6;
 
 export const CAPTURE_INPUTS = [
   {
@@ -66,7 +70,7 @@ export const SYMPTOMS = [
 ] as const;
 export type SymptomKey = (typeof SYMPTOMS)[number]["key"];
 
-// Proposed weights — validated for urban tropical campus pilot.
+// Proposed weights; not yet validated against arborist assessments.
 export const HEALTH_WEIGHTS = { leaf: 0.35, trunk: 0.3, crown: 0.25, site: 0.1 } as const;
 
 export interface StewardshipEntry {
@@ -92,6 +96,8 @@ export interface Scan {
   diseaseName?: string | undefined;
   voiceNoteUrl?: string | undefined;
   notes?: string | undefined;
+  /** What the recognition model reported. Absent for scans logged without a leaf photo. */
+  analysis?: ScanAnalysis | null | undefined;
 }
 
 export interface Tree {
@@ -115,7 +121,7 @@ export function category(score: number): HealthCategory {
 }
 
 export function scoreHealth(symptoms: SymptomKey[], diseaseId?: string) {
-  const screened = screenTreeHealth(symptoms, "seed", diseaseId);
+  const screened = screenTreeHealth(symptoms, diseaseId);
   return {
     scores: screened.organScores,
     score: screened.overallHealthScore,
@@ -149,7 +155,7 @@ export function carePlan(
   cat: HealthCategory,
   diseaseId?: string,
 ): string[] {
-  const screened = screenTreeHealth(symptoms, "seed", diseaseId);
+  const screened = screenTreeHealth(symptoms, diseaseId);
   return screened.carePlan;
 }
 
@@ -163,21 +169,23 @@ export function hazardIndex(scan: Scan) {
   return Math.min(100, Math.round(r));
 }
 
-export function identify(seed: string) {
-  let h = 0;
-  for (const c of seed) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  const first = h % SPECIES.length;
-  const a = 72 + (h % 22);
-  const b = Math.round((100 - a) * 0.65);
-  return [
-    { name: SPECIES[first]!.name, confidence: a },
-    { name: SPECIES[(first + 3) % SPECIES.length]!.name, confidence: b },
-    { name: SPECIES[(first + 5) % SPECIES.length]!.name, confidence: Math.max(1, 100 - a - b) },
-  ];
+/** "Honge" and "Honge (Indian Beech)" are the same tree; compare names without the aside. */
+function shortName(name: string): string {
+  return name
+    .replace(/\s*\(.*\)\s*$/, "")
+    .trim()
+    .toLowerCase();
 }
 
 export function speciesInfo(name: string): SpeciesInfo {
-  return SPECIES.find((s) => s.name.toLowerCase() === name.toLowerCase()) ?? SPECIES[0]!;
+  return (
+    SPECIES.find((s) => shortName(s.name) === shortName(name)) ?? {
+      name,
+      scientific: "Species not in the catalogue",
+      woodDensity: DEFAULT_WOOD_DENSITY,
+      native: false,
+    }
+  );
 }
 
 /** Fallback zone labels; authoritative zones come from PostGIS via GET /campus/meta. */
@@ -201,6 +209,7 @@ export function makeScan(
         photoUrls?: Partial<Record<PhotoKey, string>> | undefined;
         voiceNoteUrl?: string | undefined;
         notes?: string | undefined;
+        analysis?: ScanAnalysis | undefined;
         diseaseId?: string | undefined;
         health?:
           | {
@@ -235,6 +244,7 @@ export function makeScan(
     photoUrls: extra?.photoUrls,
     voiceNoteUrl: extra?.voiceNoteUrl,
     notes: extra?.notes,
+    analysis: extra?.analysis,
     detectedDiseaseId: h.primaryDisease.id,
     diseaseName: h.primaryDisease.commonName,
     scores: h.scores,
@@ -303,6 +313,7 @@ export async function createTreeOnApi(payload: {
         detectedDiseaseId: payload.scan.detectedDiseaseId ?? null,
         diseaseName: payload.scan.diseaseName ?? null,
         notes: payload.scan.notes ?? null,
+        analysis: payload.scan.analysis ?? null,
         candidates: payload.candidates,
       },
     }),
@@ -350,6 +361,7 @@ export async function addScanOnApi(treeId: string, scan: Scan): Promise<Tree> {
       detectedDiseaseId: scan.detectedDiseaseId ?? null,
       diseaseName: scan.diseaseName ?? null,
       notes: scan.notes ?? null,
+      analysis: scan.analysis ?? null,
     }),
   });
   if (!res.ok) {
@@ -413,10 +425,6 @@ export function latest(t: Tree): Scan {
     category: "Critical",
     photos: [],
   };
-}
-
-export function nextId(trees: Tree[]) {
-  return `LF-${String(trees.length + 1).padStart(4, "0")}`;
 }
 
 export const CATEGORY_CLASS: Record<HealthCategory, string> = {

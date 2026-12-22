@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { category, estimateCarbon, scoreHealth, hazardIndex, type SymptomKey } from "./trees";
+import {
+  category,
+  estimateCarbon,
+  scoreHealth,
+  hazardIndex,
+  speciesInfo,
+  type SymptomKey,
+} from "./trees";
 import {
   barkScoreFromRatios,
   crownScoreFromRatios,
@@ -8,8 +15,9 @@ import {
   scoreHealthFromSignals,
   type ColourRatios,
 } from "./image-health";
-import { identifySpeciesWithTreeID, extractTreeIDFeatures, CAMPUS_TREE_CATALOG } from "./tree-id";
-import { screenTreeHealth, generateGradCamPoints, DISEASE_DATABASE } from "./disease-detection";
+import { CAMPUS_TREE_CATALOG } from "./tree-id";
+import { parseTreeId, treeUrl } from "./tree-links";
+import { screenTreeHealth, DISEASE_DATABASE } from "./disease-detection";
 import { calculateEcosystemBenefits } from "./ecosystem-calculator";
 import { calculateZoneBiodiversity, getNativePlantingRecommendations } from "./biodiversity";
 import { CAMPUS_PHENOLOGY_DATA } from "./phenology";
@@ -56,21 +64,48 @@ describe("tree rules & health categorization", () => {
   });
 });
 
-describe("TreeID Leaf Identification Engine (Manu Chopra)", () => {
-  it("extracts multi-scale HoCS curvature and shape features", () => {
-    const features = extractTreeIDFeatures("test-neem-leaf-seed");
-    expect(features.meanCurvatureHoCS).toHaveLength(5);
-    expect(features.aspectRatio).toBeGreaterThan(0);
-    expect(["smooth", "serrated", "lobed", "compound"]).toContain(features.leafMargin);
+describe("species lookup", () => {
+  it("matches catalogue names with or without the bracketed alias", () => {
+    expect(speciesInfo("Honge").scientific).toBe("Pongamia pinnata");
+    expect(speciesInfo("Tabebuia").scientific).toBe("Tabebuia rosea");
   });
 
-  it("identifies top-3 candidates with confidence summing to 100%", () => {
-    const res = identifySpeciesWithTreeID("neem-sample-seed");
-    expect(res.candidates).toHaveLength(3);
-    const sumConf = res.candidates.reduce((acc, c) => acc + c.confidence, 0);
-    expect(sumConf).toBe(100);
-    expect(res.candidates[0]!.confidence).toBeGreaterThanOrEqual(res.candidates[1]!.confidence);
-    expect(res.candidates[1]!.confidence).toBeGreaterThanOrEqual(res.candidates[2]!.confidence);
+  it("never passes an unknown tree off as a catalogue species", () => {
+    const mango = speciesInfo("Mango");
+    expect(mango.name).toBe("Mango");
+    expect(CAMPUS_TREE_CATALOG.map((c) => c.scientific)).not.toContain(mango.scientific);
+  });
+});
+
+describe("tree numbers in QR codes", () => {
+  it("round-trips a tree number through its QR address", () => {
+    expect(parseTreeId(treeUrl("LF-0042"))).toBe("LF-0042");
+  });
+
+  it("reads typed numbers and older tags, and rejects anything else", () => {
+    expect(parseTreeId(" lf-7 ")).toBe("LF-0007");
+    expect(parseTreeId("https://leafora.bmsit.edu/trees/LF-0003")).toBe("LF-0003");
+    expect(parseTreeId("https://example.com")).toBeNull();
+  });
+});
+
+describe("leaf model evidence", () => {
+  const greenLeaf = ratios({ green: 0.9, other: 0.1 });
+
+  it("trusts the model over leaf colour in both directions", () => {
+    const sick = scoreHealthFromSignals({ leaf: greenLeaf }, [], 0.95);
+    expect(sick.organScores.leaf).toBeLessThan(50);
+    expect(sick.primaryDisease.id).toBe("earlyLeafSpot");
+
+    const shadowy = scoreHealthFromSignals({ leaf: ratios({ dark: 0.5, green: 0.4 }) }, [], 0.05);
+    expect(shadowy.organScores.leaf).toBeGreaterThan(90);
+    expect(shadowy.primaryDisease.id).toBe("healthy");
+  });
+
+  it("keeps ticked symptoms even when the leaf looks healthy", () => {
+    const result = scoreHealthFromSignals({ leaf: greenLeaf }, ["borer"], 0.02);
+    expect(result.primaryDisease.id).toBe("trunkBorer");
+    expect(result.organScores.trunk).toBeLessThanOrEqual(70);
   });
 });
 
@@ -145,28 +180,16 @@ describe("Image-based tree health scoring", () => {
   });
 });
 
-describe("Plant-Health-Monitoring (CodeByPinar) & Grad-CAM", () => {
+describe("symptom screening", () => {
   it("correctly identifies primary pathological disease and assigns care plan", () => {
-    const res = screenTreeHealth(["leafSpot"], "seed-leaf-spot");
+    const res = screenTreeHealth(["leafSpot"]);
     expect(res.primaryDisease.id).toBe("earlyLeafSpot");
     expect(res.carePlan.length).toBeGreaterThan(0);
     expect(res.carePlan.some((step) => step.toLowerCase().includes("neem"))).toBe(true);
   });
 
-  it("generates explainable Grad-CAM neural attention heatmap points", () => {
-    const points = generateGradCamPoints("earlyLeafSpot", "test-seed");
-    expect(points.length).toBeGreaterThan(0);
-    for (const pt of points) {
-      expect(pt.x).toBeGreaterThanOrEqual(0);
-      expect(pt.x).toBeLessThanOrEqual(100);
-      expect(pt.y).toBeGreaterThanOrEqual(0);
-      expect(pt.y).toBeLessThanOrEqual(100);
-      expect(pt.intensity).toBeGreaterThan(0);
-    }
-  });
-
   it("flags urgent arborist review when severe trunk borers are detected", () => {
-    const res = screenTreeHealth(["borer", "sap"], "borer-sample");
+    const res = screenTreeHealth(["borer", "sap"]);
     expect(res.arboristFlagNeeded).toBe(true);
     expect(res.primaryDisease.severityLevel).toBe("Severe");
   });
