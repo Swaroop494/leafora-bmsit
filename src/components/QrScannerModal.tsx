@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { X, QrCode, Search, Camera } from "lucide-react";
-import { loadTrees } from "@/lib/trees";
+import { decodeQrFromFile } from "@/lib/qr-decode";
+import { parseTreeId } from "@/lib/tree-links";
+import { fetchTreesFromApi, loadTrees } from "@/lib/trees";
 
 interface QrScannerModalProps {
   isOpen: boolean;
@@ -15,28 +17,28 @@ export function QrScannerModal({ isOpen, onClose }: QrScannerModalProps) {
 
   if (!isOpen) return null;
 
-  function handleLookup(idToFind: string) {
-    const cleanId = idToFind.trim().toUpperCase().replace("LEAFORA:", "");
-    const trees = loadTrees();
-    const found = trees.find((t) => t.id.toUpperCase() === cleanId);
-
-    if (found) {
+  async function handleLookup(raw: string) {
+    const wanted = parseTreeId(raw);
+    if (!wanted) {
+      setError("That isn't a tree number. They look like LF-0001.");
+      return;
+    }
+    // Another student may have logged this tree since the list was last loaded.
+    const trees = await fetchTreesFromApi().catch(() => loadTrees());
+    if (trees.some((t) => t.id === wanted)) {
       onClose();
-      navigate({ to: "/trees/$id", params: { id: found.id } });
+      void navigate({ to: "/trees/$id", params: { id: wanted } });
     } else {
-      setError(`Tree tag "${cleanId}" not found in campus inventory.`);
+      setError(`Tree ${wanted} isn't in the campus inventory.`);
     }
   }
 
-  function handleFileScan(file?: File) {
+  async function handleFileScan(file?: File) {
     if (!file) return;
-    // In browser environment without WebRTC barcode detector, extract tag from name or match first active tree
-    const trees = loadTrees();
-    if (trees.length > 0) {
-      const match = trees[0]!;
-      onClose();
-      navigate({ to: "/trees/$id", params: { id: match.id } });
-    }
+    setError("");
+    const text = await decodeQrFromFile(file).catch(() => null);
+    if (text) await handleLookup(text);
+    else setError("No QR code found in that photo. Fill the frame with the tag and try again.");
   }
 
   return (
@@ -65,7 +67,7 @@ export function QrScannerModal({ isOpen, onClose }: QrScannerModalProps) {
           </div>
         </div>
 
-        {/* Scan Camera Simulation */}
+        {/* Photograph a tag */}
         <div className="mt-6">
           <label className="flex aspect-video w-full cursor-pointer flex-col items-center justify-center rounded-md border-2 border-dashed border-primary/40 bg-muted/20 p-6 text-center hover:bg-muted/40 transition-colors">
             <Camera className="h-8 w-8 text-primary animate-bounce" />
@@ -80,7 +82,12 @@ export function QrScannerModal({ isOpen, onClose }: QrScannerModalProps) {
               accept="image/*"
               capture="environment"
               className="sr-only"
-              onChange={(e) => handleFileScan(e.target.files?.[0])}
+              onChange={(e) => {
+                const input = e.currentTarget;
+                void handleFileScan(input.files?.[0]).finally(() => {
+                  input.value = "";
+                });
+              }}
             />
           </label>
         </div>
@@ -91,7 +98,7 @@ export function QrScannerModal({ isOpen, onClose }: QrScannerModalProps) {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              handleLookup(manualId);
+              void handleLookup(manualId);
             }}
             className="mt-2 flex gap-2"
           >
@@ -123,7 +130,7 @@ export function QrScannerModal({ isOpen, onClose }: QrScannerModalProps) {
               <button
                 key={tag}
                 type="button"
-                onClick={() => handleLookup(tag)}
+                onClick={() => void handleLookup(tag)}
                 className="rounded-xs border bg-background/80 px-2 py-0.5 font-mono text-xs hover:border-primary hover:text-primary"
               >
                 {tag}
