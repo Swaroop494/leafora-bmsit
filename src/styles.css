@@ -362,6 +362,104 @@ html.lenis body {
   animation: panel-in 0.55s var(--ease-out-expo);
 }
 
+/* Receipt slip: thermal paper that feeds out in jerks, line by line, then settles. */
+.receipt-paper {
+  --tooth: 6px;
+  background: oklch(0.985 0.006 95);
+  color: oklch(0.24 0.02 250);
+  position: relative;
+  z-index: 1;
+  padding: 2rem 1.25rem 1.5rem;
+  /* Zigzag tear along the bottom edge. */
+  mask:
+    linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth)) no-repeat,
+    conic-gradient(from -45deg at bottom, #000 90deg, #0000 0) bottom left / calc(2 * var(--tooth))
+      var(--tooth) repeat-x;
+}
+.receipt-feed {
+  animation: receipt-feed 3.2s linear both;
+}
+/* The QR tag starts tucked behind the zigzag so the slip reads as one sheet, then tears free. */
+.receipt-tag {
+  margin-top: -6px;
+  background: oklch(0.985 0.006 95);
+  color: oklch(0.24 0.02 250);
+  padding: 1.5rem 1.25rem 1rem;
+  transform-origin: 0 0;
+  transition:
+    margin-top 0.45s var(--ease-out-expo) 0.15s,
+    transform 0.45s var(--ease-out-expo) 0.15s;
+}
+.receipt-tag[data-torn="true"] {
+  margin-top: 14px;
+  transform: rotate(-1.2deg);
+}
+.receipt-paper hr {
+  margin-block: 0.75rem;
+  border: 0;
+  border-top: 1px dashed oklch(0.24 0.02 250 / 55%);
+}
+@keyframes receipt-feed {
+  0%,
+  5% {
+    transform: translateY(-100%);
+  }
+  18%,
+  23% {
+    transform: translateY(-82%);
+  }
+  38%,
+  42% {
+    transform: translateY(-60%);
+  }
+  58%,
+  63% {
+    transform: translateY(-36%);
+  }
+  78%,
+  82% {
+    transform: translateY(-13%);
+  }
+  95% {
+    transform: translateY(1%);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+/* Printing from the receipt dialog puts only the QR tag on a single page. */
+@media print {
+  body:has(> [role="dialog"] [data-printable]) {
+    background: white;
+    transition: none;
+  }
+  body:has(> [role="dialog"] [data-printable]) > :not([role="dialog"]) {
+    display: none;
+  }
+  [role="dialog"]:has([data-printable]) {
+    position: static;
+    height: 140mm;
+    padding: 0;
+    overflow: hidden;
+    visibility: hidden;
+  }
+  .receipt-feed {
+    animation: none;
+  }
+  [role="dialog"] .receipt-tag[data-printable] {
+    visibility: visible;
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 90mm;
+    margin: 0;
+    border: 2px solid;
+    background: white;
+    transform: none;
+    transition: none;
+  }
+}
+
 /* Screen changes: the browser cross-fades the old screen into the new one. The camera starts from
    the same viewpoint, so the meadow itself never appears to cut. */
 ::view-transition-old(root) {
@@ -422,6 +520,7 @@ html.lenis body {
   .pulse-ring,
   .modal-veil,
   .modal-veil > *,
+  .receipt-feed,
   ::view-transition-old(root),
   ::view-transition-new(root) {
     animation: none;
