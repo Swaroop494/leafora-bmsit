@@ -1,16 +1,18 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PageHead } from "@/components/SiteNav";
 import { TreePhotoCapture } from "@/components/TreePhotoCapture";
 import { HealthBadge } from "@/components/HealthBadge";
-import { GradCamOverlay } from "@/components/GradCamOverlay";
+import { LeafHeatmap } from "@/components/LeafHeatmap";
 import { LeafSegmentationView } from "@/components/LeafSegmentationView";
+import { TreeReceipt } from "@/components/TreeReceipt";
 import { VoiceNoteRecorder } from "@/components/VoiceNoteRecorder";
 import {
   CAPTURE_INPUTS,
   HEALTH_WEIGHTS,
+  SPECIES,
   SYMPTOMS,
   ZONES,
   createTreeOnApi,
@@ -19,17 +21,19 @@ import {
   uploadScanPhotos,
   type PhotoKey,
   type SymptomKey,
+  type Tree,
 } from "@/lib/trees";
 import {
   compressImageFile,
   isSupportedImageFile,
-  makeSampleTreePhotos,
+  SAMPLE_PHOTOS,
   screenTreeHealthFromPhotos,
 } from "@/lib/image-health";
 import { fetchCampusMeta, type CampusMeta } from "@/lib/campus";
 import { requireAuthBeforeLoad } from "@/lib/route-guards";
-import { identifySpeciesWithTreeID, type IdentificationResult } from "@/lib/tree-id";
-import { screenTreeHealth, type DiseaseDetectionResult } from "@/lib/disease-detection";
+import { useAuth } from "@/lib/auth-context";
+import { analyzeLeafOnApi, toScanAnalysis, type LeafAnalysis } from "@/lib/leaf-ai";
+import type { DiseaseDetectionResult } from "@/lib/disease-detection";
 import { calculateEcosystemBenefits } from "@/lib/ecosystem-calculator";
 import { TRANSLATIONS, getCurrentLanguage, type LanguageCode } from "@/lib/i18n";
 import { Eye, ShieldAlert, Sparkles, Volume2 } from "lucide-react";
@@ -42,7 +46,7 @@ export const Route = createFileRoute("/capture")({
       {
         name: "description",
         content:
-          "Seven guided inputs: leaf, bark, crown, flower, girth, height and GPS to identify species via TreeID and screen diseases via Plant-Health-Monitoring.",
+          "Seven guided inputs: leaf, bark, crown, flower, girth, height and GPS to identify the species and screen the tree's health.",
       },
       { property: "og:title", content: "Capture a tree — Leafora" },
       {
@@ -79,14 +83,18 @@ function Capture() {
   const [voiceNoteUrl, setVoiceNoteUrl] = useState<string | undefined>();
   const [fieldRemarks, setFieldRemarks] = useState("");
 
-  // AI inference state
-  const [analysed, setAnalysed] = useState(false);
+  // `leaf` is the model's reading of the leaf photos; `screening` adds bark, crown and symptoms.
+  const [leaf, setLeaf] = useState<LeafAnalysis | null>(null);
+  const [screening, setScreening] = useState<DiseaseDetectionResult | null>(null);
   const [analysing, setAnalysing] = useState(false);
+  const [modelError, setModelError] = useState<string | null>(null);
+  const runId = useRef(0);
+  const [species, setSpecies] = useState("");
   const [saving, setSaving] = useState(false);
+  const [receipt, setReceipt] = useState<Tree | null>(null);
   const queryClient = useQueryClient();
-  const [diseaseResult, setDiseaseResult] = useState<DiseaseDetectionResult | null>(null);
-  const [selectedSpecies, setSelectedSpecies] = useState<string>("");
-  const [activeTab, setActiveTab] = useState<"health" | "treeId" | "gradcam">("health");
+  const { user } = useAuth();
+  const [activeTab, setActiveTab] = useState<"health" | "leaf" | "heatmap">("health");
 
   // Multilingual state
   const [lang, setLang] = useState<LanguageCode>("en");
@@ -150,22 +158,24 @@ function Capture() {
   const measuresOk = g > 0 && g < 2000 && h > 0 && h < 80;
   const canAnalyse = missing.length === 0 && measuresOk && gps;
 
-  // TreeID Leaf Recognition Model Inference
-  const imageSeedKey = Object.values(photos).join("|") + girth + height;
-  const treeIdResult: IdentificationResult = identifySpeciesWithTreeID(
-    imageSeedKey || "neem-leaf-sample",
-  );
-  const chosenSpecies = selectedSpecies || treeIdResult.candidates[0]!.species.name;
-  const currentSpeciesInfo = speciesInfo(chosenSpecies);
-
-  const fallbackDiseaseResult: DiseaseDetectionResult = screenTreeHealth(
-    symptoms,
-    imageSeedKey || "leaf-spot-sample",
-  );
-  const screening = diseaseResult ?? fallbackDiseaseResult;
+  const chosenSpecies = species.trim();
+  const listed = SPECIES.some((sp) => sp.name === species);
 
   // Carbon and Ecosystem Allometry
-  const eco = calculateEcosystemBenefits(g, h, currentSpeciesInfo.woodDensity);
+  const eco = calculateEcosystemBenefits(g, h, speciesInfo(chosenSpecies).woodDensity);
+
+  /** Discard results that no longer match the inputs, including any still in flight. */
+  function invalidate(leafChanged: boolean) {
+    runId.current += 1;
+    setAnalysing(false);
+    setScreening(null);
+    setModelError(null);
+    if (leafChanged) {
+      setActiveTab("health");
+      setLeaf(null);
+      setSpecies("");
+    }
+  }
 
   async function onFile(key: PhotoKey, f: File | undefined) {
     if (!f) return;
@@ -182,8 +192,7 @@ function Capture() {
       const compressed = await compressImageFile(f);
       setPhotos((p) => ({ ...p, [key]: compressed.dataUrl }));
       setPhotoBlobs((p) => ({ ...p, [key]: compressed.blob }));
-      setAnalysed(false);
-      setDiseaseResult(null);
+      invalidate(key !== "bark" && key !== "whole");
     } catch {
       setPhotoError("That image could not be read. Try another photo of the tree.");
     }
@@ -192,41 +201,75 @@ function Capture() {
   function clearPhoto(key: PhotoKey) {
     setPhotos(({ [key]: _photo, ...rest }) => rest);
     setPhotoBlobs(({ [key]: _blob, ...rest }) => rest);
-    setAnalysed(false);
-    setDiseaseResult(null);
+    invalidate(key !== "bark" && key !== "whole");
   }
 
-  async function handleQuickSampleLoad(kind: "healthy" | "stressed" = "healthy") {
-    const samples = makeSampleTreePhotos(kind);
-    setPhotos(samples);
-    const blobs: PhotoBlobs = {};
-    for (const [key, dataUrl] of Object.entries(samples) as [PhotoKey, string][]) {
-      const res = await fetch(dataUrl);
-      blobs[key] = await res.blob();
-    }
-    setPhotoBlobs(blobs);
-    setPhotoError(null);
-    setAnalysed(false);
-    setDiseaseResult(null);
-  }
-
-  async function runAnalysis() {
-    if (!canAnalyse) return;
-    setAnalysing(true);
+  async function handleQuickSampleLoad(kind: "healthy" | "stressed") {
     setPhotoError(null);
     try {
-      const result = await screenTreeHealthFromPhotos(photos, symptoms);
-      setDiseaseResult(result);
-      setAnalysed(true);
+      const samples = SAMPLE_PHOTOS[kind];
+      const blobs: PhotoBlobs = {};
+      for (const [key, url] of Object.entries(samples) as [PhotoKey, string][]) {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`Sample photo missing: ${url}`);
+        blobs[key] = await res.blob();
+      }
+      setPhotos({ ...samples });
+      setPhotoBlobs(blobs);
+      invalidate(true);
     } catch {
-      setPhotoError("Could not analyse the uploaded photos. Please try again.");
-    } finally {
-      setAnalysing(false);
+      setPhotoError("The sample photos couldn't be loaded. Check your connection and retry.");
     }
+  }
+
+  async function runAnalysis(useModel = true) {
+    if (!canAnalyse) return;
+    const run = ++runId.current;
+    setAnalysing(true);
+    setPhotoError(null);
+    setModelError(null);
+    let reading = leaf;
+    if (useModel && !reading) {
+      try {
+        reading = await analyzeLeafOnApi(photoBlobs);
+      } catch (error) {
+        if (run !== runId.current) return;
+        setModelError(error instanceof Error ? error.message : "Leaf analysis failed.");
+        setAnalysing(false);
+        return;
+      }
+      if (run !== runId.current) return;
+      setLeaf(reading);
+      setSpecies(reading.recognised ? (reading.candidates[0]?.name ?? "") : "");
+    }
+    try {
+      const result = await screenTreeHealthFromPhotos(photos, symptoms, reading);
+      if (run === runId.current) setScreening(result);
+    } catch {
+      if (run === runId.current)
+        setPhotoError("Could not analyse the uploaded photos. Please try again.");
+    } finally {
+      if (run === runId.current) setAnalysing(false);
+    }
+  }
+
+  function startAnother() {
+    setReceipt(null);
+    setPhotos({});
+    setPhotoBlobs({});
+    setSymptoms([]);
+    setVoiceNoteUrl(undefined);
+    setFieldRemarks("");
+    setGirth("");
+    setHeight("");
+    invalidate(true);
+    setStamp(new Date().toLocaleString());
+    locate();
+    window.scrollTo({ top: 0 });
   }
 
   async function save() {
-    if (!gps || saving) return;
+    if (!gps || saving || !screening || !chosenSpecies) return;
     setSaving(true);
     const scan = makeScan(
       g,
@@ -238,6 +281,7 @@ function Capture() {
         photoUrls: photos,
         voiceNoteUrl,
         notes: fieldRemarks,
+        analysis: leaf ? toScanAnalysis(leaf) : undefined,
         diseaseId: screening.primaryDisease.id,
         health: {
           scores: screening.organScores,
@@ -249,11 +293,6 @@ function Capture() {
       },
     );
 
-    const candidates = treeIdResult.candidates.map((c) => ({
-      name: c.species.name,
-      confidence: c.confidence,
-    }));
-
     try {
       const created = await createTreeOnApi({
         species: chosenSpecies,
@@ -261,7 +300,7 @@ function Capture() {
         lng: gps.lng,
         locationAccuracyM: gps.accuracy,
         zone,
-        candidates,
+        candidates: leaf?.candidates ?? [],
         scan,
       });
       const savedScan = created.scans[created.scans.length - 1];
@@ -276,8 +315,7 @@ function Capture() {
         }
       }
       void queryClient.invalidateQueries({ queryKey: ["me", "activity"] });
-      toast.success(`${created.species} logged as ${created.id}.`);
-      void navigate({ to: "/trees/$id", params: { id: created.id } });
+      setReceipt(created);
     } catch {
       // Nothing is written locally: a browser-only record would be overwritten on the next sync.
       toast.error("Couldn't save this tree to Leafora.", {
@@ -294,7 +332,7 @@ function Capture() {
       <PageHead
         eyebrow="Guided field capture"
         title="Seven inputs feed the AI — three are compulsory to identify."
-        intro="Leaf upper surface, bark, and whole tree crown are mandatory. Mobile leaf features are fed to TreeID for species classification and Plant-Health-Monitoring for disease detection."
+        intro="Leaf upper surface, bark, and whole tree crown are mandatory. A vision model reads the leaf to suggest the species and spot disease; bark and crown are scored by colour."
       />
 
       <div className="sheet">
@@ -361,21 +399,13 @@ function Capture() {
               <Field
                 label={t.girthLabel}
                 value={girth}
-                onChange={(v) => {
-                  setGirth(v);
-                  setAnalysed(false);
-                  setDiseaseResult(null);
-                }}
+                onChange={setGirth}
                 error={girth !== "" && !(g > 0 && g < 2000) ? "Enter 1–2000 cm" : ""}
               />
               <Field
                 label={t.heightLabel}
                 value={height}
-                onChange={(v) => {
-                  setHeight(v);
-                  setAnalysed(false);
-                  setDiseaseResult(null);
-                }}
+                onChange={setHeight}
                 error={height !== "" && !(h > 0 && h < 80) ? "Enter 1–80 m" : ""}
               />
 
@@ -414,8 +444,8 @@ function Capture() {
             <section className="border-t pt-8">
               <h2 className="text-4xl">{t.fieldObservationsHeading}</h2>
               <p className="mt-2 text-sm text-muted-foreground">
-                Select visible signs of pathology or structural stress — weighted alongside neural
-                network feature embeddings.
+                Select any signs of disease or structural stress you can see. They count towards the
+                score alongside the photos.
               </p>
               <div className="mt-6 flex flex-wrap gap-2">
                 {SYMPTOMS.map((s) => {
@@ -429,8 +459,7 @@ function Capture() {
                         setSymptoms(
                           on ? symptoms.filter((x) => x !== s.key) : [...symptoms, s.key],
                         );
-                        setAnalysed(false);
-                        setDiseaseResult(null);
+                        invalidate(false);
                       }}
                       className={`rounded-full border px-4 py-2 text-xs font-medium transition-colors ${
                         on
@@ -470,13 +499,15 @@ function Capture() {
           <aside className="md:col-span-5">
             <div className="sticky top-24 rounded-lg border bg-card p-6 shadow-lift md:p-8 space-y-6">
               <div className="flex items-center justify-between border-b pb-3">
-                <p className="eyebrow text-primary">Explainable AI Screening Engine</p>
+                <p className="eyebrow text-primary">Species and health screening</p>
                 <span className="rounded-xs bg-healthy/12 px-2.5 py-1 text-xs font-semibold text-healthy">
-                  TreeID & PlantHealth
+                  {leaf
+                    ? `Read in ${(leaf.elapsedMs / 1000).toFixed(1)} s`
+                    : "BioCLIP vision model"}
                 </span>
               </div>
 
-              {!analysed ? (
+              {!screening ? (
                 <div className="space-y-6">
                   <div>
                     <h3 className="text-3xl font-display">Ready for AI Screening</h3>
@@ -529,44 +560,45 @@ function Capture() {
                   >
                     {analysing ? "Reading uploaded photos…" : t.analyseButton}
                   </button>
+                  {modelError && (
+                    <div role="alert" className="space-y-2 text-xs">
+                      <p className="text-destructive">{modelError}</p>
+                      <button
+                        type="button"
+                        onClick={() => void runAnalysis(false)}
+                        className="font-semibold text-primary underline underline-offset-4"
+                      >
+                        Continue and choose the species myself
+                      </button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-6">
                   {/* Result Navigation Tabs */}
                   <div className="flex rounded-xs border bg-muted/40 p-1 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("health")}
-                      className={`flex-1 rounded-xs py-1.5 font-medium transition-colors ${
-                        activeTab === "health"
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      Health Screening
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("treeId")}
-                      className={`flex-1 rounded-xs py-1.5 font-medium transition-colors ${
-                        activeTab === "treeId"
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      TreeID Matches
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("gradcam")}
-                      className={`flex-1 rounded-xs py-1.5 font-medium transition-colors ${
-                        activeTab === "gradcam"
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      Grad-CAM
-                    </button>
+                    {(
+                      [
+                        ["health", "Species & health"],
+                        ["leaf", "Leaf details"],
+                        ["heatmap", "Heatmap"],
+                      ] as const
+                    ).map(([tab, label]) => (
+                      <button
+                        key={tab}
+                        type="button"
+                        aria-pressed={activeTab === tab}
+                        disabled={tab !== "health" && !leaf}
+                        onClick={() => setActiveTab(tab)}
+                        className={`flex-1 rounded-xs py-1.5 font-medium transition-colors disabled:opacity-40 ${
+                          activeTab === tab
+                            ? "bg-background text-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
                   </div>
 
                   {/* Tab 1: Health Screening */}
@@ -577,41 +609,71 @@ function Capture() {
                         <legend className="eyebrow text-muted-foreground px-1">
                           {t.top3CandidatesTitle}
                         </legend>
+                        {leaf && !leaf.recognised && (
+                          <p role="status" className="mt-1 text-xs text-stressed">
+                            This doesn't look like one of the {SPECIES.length} trees the model
+                            knows. Pick or type the species below.
+                          </p>
+                        )}
                         <div className="space-y-2 mt-1">
-                          {treeIdResult.candidates.map((c) => (
-                            <label
-                              key={c.species.name}
-                              className={`flex cursor-pointer items-center justify-between rounded-xs p-2 text-sm transition-colors ${
-                                chosenSpecies === c.species.name
-                                  ? "bg-primary/10 font-semibold"
-                                  : "hover:bg-muted"
-                              }`}
-                            >
-                              <div className="flex items-center gap-3">
-                                <input
-                                  type="radio"
-                                  name="speciesSelect"
-                                  checked={chosenSpecies === c.species.name}
-                                  onChange={() => setSelectedSpecies(c.species.name)}
-                                  className="accent-primary"
-                                />
-                                <div>
-                                  <span>{c.species.name}</span>
-                                  {c.species.kannadaName && (
-                                    <span className="ml-2 text-xs text-muted-foreground font-normal">
-                                      {c.species.kannadaName}
+                          {leaf?.candidates.map((c) => {
+                            const info = speciesInfo(c.name);
+                            return (
+                              <label
+                                key={c.name}
+                                className={`flex cursor-pointer items-center justify-between rounded-xs p-2 text-sm transition-colors ${
+                                  species === c.name
+                                    ? "bg-primary/10 font-semibold"
+                                    : "hover:bg-muted"
+                                }`}
+                              >
+                                <span className="flex items-center gap-3">
+                                  <input
+                                    type="radio"
+                                    name="speciesSelect"
+                                    checked={species === c.name}
+                                    onChange={() => setSpecies(c.name)}
+                                    className="accent-primary"
+                                  />
+                                  <span>
+                                    {c.name}
+                                    <span className="ml-2 text-xs font-normal text-muted-foreground">
+                                      {info.kannadaName}
                                     </span>
-                                  )}
-                                  <p className="italic text-[11px] text-muted-foreground">
-                                    {c.species.scientific}
-                                  </p>
-                                </div>
-                              </div>
-                              <span className="font-mono text-xs font-bold text-primary">
-                                {c.confidence}%
-                              </span>
-                            </label>
-                          ))}
+                                    <span className="block text-[11px] font-normal italic text-muted-foreground">
+                                      {info.scientific}
+                                    </span>
+                                  </span>
+                                </span>
+                                <span className="font-mono text-xs font-bold text-primary">
+                                  {c.confidence}%
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                        <div className="mt-3 grid gap-2 border-t pt-3">
+                          <select
+                            aria-label="Choose the species yourself"
+                            value={listed ? species : ""}
+                            onChange={(e) => setSpecies(e.target.value)}
+                            className="rounded-xs border border-input bg-card px-2 py-2 text-xs"
+                          >
+                            <option value="">Not in this list</option>
+                            {SPECIES.map((sp) => (
+                              <option key={sp.name}>{sp.name}</option>
+                            ))}
+                          </select>
+                          {!listed && (
+                            <input
+                              aria-label="Species name"
+                              value={species}
+                              maxLength={120}
+                              onChange={(e) => setSpecies(e.target.value)}
+                              placeholder="Type the species, e.g. Mango"
+                              className="rounded-xs border border-input bg-card px-2 py-2 text-xs"
+                            />
+                          )}
                         </div>
                       </fieldset>
 
@@ -634,13 +696,15 @@ function Capture() {
                       {/* Detected Pathogen Card */}
                       <div className="rounded-xs border bg-muted/30 p-3 text-xs space-y-1">
                         <p className="text-muted-foreground">
-                          Score combines leaf, bark, and crown photo colour signals with the field
-                          indicators you selected
+                          {leaf
+                            ? `The model puts this leaf at ${Math.round(leaf.diseasedProbability * 100)}% likely diseased. `
+                            : "The leaf was scored by colour only. "}
+                          Bark and crown are scored by colour, plus the signs you selected
                           {symptoms.length > 0 ? `: ${symptoms.length} selected.` : "."}
                         </p>
                         <div className="flex items-center justify-between">
                           <span className="font-bold text-foreground">
-                            Pathology: {screening.primaryDisease.commonName}
+                            Looks most like: {screening.primaryDisease.commonName}
                           </span>
                           <span className="rounded-xs bg-primary/10 px-2 py-0.5 font-mono text-[10px] text-primary">
                             {screening.primaryDisease.severityLevel}
@@ -720,29 +784,27 @@ function Capture() {
                     </div>
                   )}
 
-                  {/* Tab 2: TreeID Morphological Analysis */}
-                  {activeTab === "treeId" && (
-                    <LeafSegmentationView
-                      features={treeIdResult.extractedFeatures}
-                      speciesName={chosenSpecies}
-                    />
-                  )}
+                  {activeTab === "leaf" && leaf && <LeafSegmentationView analysis={leaf} />}
 
-                  {/* Tab 3: Grad-CAM Explainable AI Heatmap */}
-                  {activeTab === "gradcam" && (
+                  {activeTab === "heatmap" && leaf && (
                     <div className="space-y-4">
-                      <div>
-                        <h4 className="text-sm font-bold">Grad-CAM Neural Attention Heatmap</h4>
-                        <p className="text-xs text-muted-foreground">
-                          Focal red/orange attention spots indicate regions triggering disease
-                          classification.
-                        </p>
-                      </div>
-                      <GradCamOverlay
+                      <p className="text-xs text-muted-foreground">
+                        Each part of the photo is hidden in turn. The warmer a patch, the more the
+                        model's answer depended on it.
+                      </p>
+                      <LeafHeatmap
                         imageSrc={photos.leafFront}
-                        points={screening.gradCamAttentionPoints}
-                        diseaseName={screening.primaryDisease.commonName}
-                        severity={screening.primaryDisease.severityLevel}
+                        heat={leaf.speciesHeat}
+                        caption={`Why ${leaf.candidates[0]?.name}`}
+                      />
+                      <LeafHeatmap
+                        imageSrc={photos.leafFront}
+                        heat={leaf.healthHeat}
+                        caption={
+                          leaf.diseasedProbability > 0.5
+                            ? "Why it looks diseased"
+                            : "Why it looks healthy"
+                        }
                       />
                     </div>
                   )}
@@ -751,11 +813,15 @@ function Capture() {
                   <button
                     type="button"
                     onClick={() => void save()}
-                    disabled={saving}
+                    disabled={saving || !chosenSpecies}
                     aria-busy={saving}
                     className="press w-full rounded-sm bg-ink px-6 py-3.5 text-sm font-semibold text-ink-foreground shadow-lift disabled:opacity-70 [@media(hover:hover)]:hover:bg-primary [@media(hover:hover)]:hover:text-primary-foreground"
                   >
-                    {saving ? "Saving to the campus map…" : t.logOnMapButton}
+                    {saving
+                      ? "Saving to the campus map…"
+                      : chosenSpecies
+                        ? t.logOnMapButton
+                        : "Choose a species to log this tree"}
                   </button>
                   <p className="text-center text-[11px] text-muted-foreground">
                     Proactive screening record — structural and chemical interventions require
@@ -767,6 +833,18 @@ function Capture() {
           </aside>
         </div>
       </div>
+      {receipt && (
+        <TreeReceipt
+          tree={receipt}
+          loggedBy={user?.name}
+          onClose={() => void navigate({ to: "/trees/$id", params: { id: receipt.id } })}
+          primary={{
+            label: `Open ${receipt.id}`,
+            onClick: () => void navigate({ to: "/trees/$id", params: { id: receipt.id } }),
+          }}
+          secondary={{ label: "Log another", onClick: startAnother }}
+        />
+      )}
     </div>
   );
 }
