@@ -1,4 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { fetchModelCard } from "@/lib/leaf-ai";
 import { Reveal } from "@/components/Reveal";
 import { PageHead } from "@/components/SiteNav";
 import { CtaPrimary } from "@/components/ui/cta";
@@ -11,7 +13,7 @@ export const Route = createFileRoute("/method")({
       {
         name: "description",
         content:
-          "Explainable AI engine architecture: TreeID leaf curvature identification, Plant-Health-Monitoring disease classification, MobileNetV3 transfer learning, and Chave allometric carbon models.",
+          "How Leafora recognises trees and leaf disease with BioCLIP, how accurate it is, and how carbon is estimated.",
       },
       { property: "og:title", content: "Method & AI — Leafora" },
       {
@@ -25,27 +27,31 @@ export const Route = createFileRoute("/method")({
   component: MethodPage,
 });
 
+const pct = (share: number | undefined) =>
+  share === undefined ? "…" : `${Math.round(share * 100)}%`;
+
 function MethodPage() {
+  const { data: card } = useQuery({ queryKey: ["ml", "model"], queryFn: fetchModelCard });
   const steps = [
     {
       num: "01",
-      title: "Survey & Dataset Assembly",
-      desc: "Collecting multi-angle campus tree imagery (leaves, bark, crowns) combined with benchmark datasets: PlantVillage for foliar pathologies, Leafsnap for leaf boundaries, and local Bangalore urban forestry records.",
+      title: "Openly licensed training photos",
+      desc: "Research-grade iNaturalist photos of the ten campus species and twenty other Bengaluru trees, plus labelled healthy and diseased leaves of twelve Indian plants from Mendeley Data.",
     },
     {
       num: "02",
-      title: "Preprocessing & Leaf Segmentation",
-      desc: "Color-based background segmentation (TreeID pipeline) to isolate clean leaf silhouettes from outdoor mobile noise. Contrast normalization, histogram equalization, and bounding contour extraction.",
+      title: "A pretrained biology model",
+      desc: "BioCLIP, a vision model trained on ten million photos of living things, turns each leaf photo into 512 numbers. Its weights are pinned and checked before use.",
     },
     {
       num: "03",
-      title: "Model Training & Transfer Learning",
-      desc: "Fine-tuning lightweight MobileNetV3 and EfficientNet backbones with transfer learning. Fusing multi-scale Histograms of Curvature over Scale (HoCS) descriptors with deep CNN spatial feature maps.",
+      title: "Two small classifiers",
+      desc: "One names the species or says it is none of the ten. The other judges whether the leaf looks diseased. Both were trained for Leafora on top of BioCLIP.",
     },
     {
       num: "04",
-      title: "Explainable AI Engine (Grad-CAM)",
-      desc: "Generating Gradient-weighted Class Activation Mappings (Grad-CAM) to project neural attention heatmaps onto leaf images, highlighting exact lesion foci for transparent arborist review.",
+      title: "Heatmaps you can check",
+      desc: "The model re-reads the photo with each of 25 patches hidden. Patches that change its answer most glow warmest.",
     },
     {
       num: "05",
@@ -63,83 +69,73 @@ function MethodPage() {
     <div>
       <PageHead
         eyebrow="How the AI works"
-        title="An explainable AI engine scores tree health."
-        intro="Transfer learning (MobileNetV3 / EfficientNet) fused with TreeID leaf curvature analysis and Plant-Health-Monitoring disease classification. Score 0–100: Healthy · Watch · Stressed · Critical."
+        title="A vision model reads the leaf and shows its reasons."
+        intro="A vision model reads the leaf. Bark, crown and the signs you tick complete the score. 0–100: Healthy · Watch · Stressed · Critical."
       />
 
       <div className="sheet">
         <Reveal className="shell space-y-20 md:space-y-28">
           {/* Architectural Pillars */}
           <section className="grid gap-8 md:grid-cols-2">
-            {/* Pillar 1: TreeID */}
             <div className="reveal space-y-4 rounded-lg border bg-card p-7 md:p-9">
               <div className="flex items-center gap-3 text-primary">
                 <Cpu className="h-6 w-6" />
-                <span className="eyebrow">TreeID Architecture (Manu Chopra)</span>
+                <span className="eyebrow">Species recognition</span>
               </div>
-              <h3 className="text-3xl leading-tight">Leaf Identification by Shape & Curvature</h3>
+              <h3 className="text-3xl leading-tight">Naming the tree from its leaf</h3>
               <p className="leading-relaxed text-muted-foreground">
-                Based on Stanford CS231n research by Manu Chopra, TreeID solves real-world mobile
-                capture noise (shadows, varying illumination, motion blur) through color
-                segmentation and boundary contour descriptors:
+                Tested on photos by people whose pictures were never used in training.
               </p>
               <ul className="space-y-2.5 text-[0.9375rem] leading-relaxed text-muted-foreground">
                 <li className="flex items-start gap-2">
                   <CheckCircle className="h-4 w-4 text-healthy shrink-0 mt-0.5" />
                   <span>
-                    <b>Color Segmentation:</b> Isolates the green leaf lamina from background
-                    interference.
+                    Right first time: <b>{pct(card?.species.top1)}</b>
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <CheckCircle className="h-4 w-4 text-healthy shrink-0 mt-0.5" />
                   <span>
-                    <b>Histograms of Curvature over Scale (HoCS):</b> Captures multi-scale margin
-                    traits (serrated vs smooth vs lobed).
+                    Right species in the top three: <b>{pct(card?.species.top3)}</b>
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <CheckCircle className="h-4 w-4 text-healthy shrink-0 mt-0.5" />
                   <span>
-                    <b>ConvNet Embedding:</b> Compact (conv-relu-pool)x2 + affine pipeline yields
-                    robust top-3 species candidates with confidence scores.
+                    Other trees correctly left unnamed:{" "}
+                    <b>{pct(card?.species.otherTreesDeclined)}</b>
                   </span>
                 </li>
               </ul>
             </div>
 
-            {/* Pillar 2: Plant-Health-Monitoring */}
             <div className="reveal space-y-4 rounded-lg border bg-card p-7 md:p-9">
               <div className="flex items-center gap-3 text-primary">
                 <Brain className="h-6 w-6" />
-                <span className="eyebrow">Plant-Health-Monitoring (CodeByPinar)</span>
+                <span className="eyebrow">Leaf health</span>
               </div>
-              <h3 className="text-3xl leading-tight">Pathological Disease Screening & Grad-CAM</h3>
+              <h3 className="text-3xl leading-tight">Spotting a diseased leaf</h3>
               <p className="leading-relaxed text-muted-foreground">
-                Based on deep learning pipelines by Pınar Topuz (CodeByPinar), this module automates
-                foliar and trunk disease classification using benchmark models trained on
-                PlantVillage and agricultural datasets:
+                Each plant was tested by a model that had never seen that plant.
               </p>
               <ul className="space-y-2.5 text-[0.9375rem] leading-relaxed text-muted-foreground">
                 <li className="flex items-start gap-2">
                   <CheckCircle className="h-4 w-4 text-healthy shrink-0 mt-0.5" />
                   <span>
-                    <b>Multi-Class Pathologies:</b> Classifies Early Leaf Spot, Powdery Mildew,
-                    Bacterial Blight, Rust, Anthracnose, Gummosis, and Borers.
+                    Diseased leaves caught: <b>{pct(card?.leafHealth.diseasedFound)}</b>
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <CheckCircle className="h-4 w-4 text-healthy shrink-0 mt-0.5" />
                   <span>
-                    <b>Grad-CAM Explainability:</b> Computes gradients of the target class to
-                    visualize exactly which pixels triggered the diagnostic prediction.
+                    Healthy leaves cleared: <b>{pct(card?.leafHealth.healthyCleared)}</b>
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <CheckCircle className="h-4 w-4 text-healthy shrink-0 mt-0.5" />
                   <span>
-                    <b>Actionable Care Guidance:</b> Pairs each condition with organic biological
-                    remedies (Neem oil, potassium bicarbonate) and arborist escalations.
+                    Outdoor photos flagged as diseased:{" "}
+                    <b>{pct(card?.leafHealth.outdoorFlagged)}</b>
                   </span>
                 </li>
               </ul>
@@ -172,22 +168,23 @@ function MethodPage() {
             <div className="space-y-2">
               <span className="eyebrow text-foreground">Datasets & Benchmarks</span>
               <p className="leading-relaxed text-muted-foreground">
-                PlantVillage (54,000+ pathological images), iNaturalist / PlantNet, Leafsnap
-                boundary collection, and BMSIT local field survey dataset.
+                iNaturalist photos (CC0 and CC BY) for species. “A Database of Leaf Images”,
+                Mendeley Data hb74ynkjcn (CC BY 4.0), for leaf health.
               </p>
             </div>
             <div className="space-y-2">
               <span className="eyebrow text-foreground">Deployment Stack</span>
               <p className="leading-relaxed text-muted-foreground">
-                Vite 8, TanStack Router/Start, Tailwind CSS v4, PWA Service Worker caching, and
-                client-side Web Audio MediaRecorder.
+                TanStack Start on the front, FastAPI and PostGIS behind it, with the model running
+                on the server through ONNX Runtime.
               </p>
             </div>
             <div className="space-y-2">
               <span className="eyebrow text-foreground">Scientific Scope & Limitations</span>
               <p className="leading-relaxed text-muted-foreground">
-                Screening tool for early detection; structural hazard remediation and systemic
-                treatments require certified arborist on-site validation.
+                The model judges healthy or diseased; the named condition is a suggestion from leaf
+                colour. Bark and crown use colour rules, not a trained model. Structural hazard
+                remediation and systemic treatments require certified arborist on-site validation.
               </p>
             </div>
           </section>
