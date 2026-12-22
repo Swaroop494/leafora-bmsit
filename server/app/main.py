@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
-from app.routers import auth, campus, health, me, trees
+from app.routers import auth, campus, health, me, ml, trees
 
 media_root = Path(settings.media_root)
 media_root.mkdir(parents=True, exist_ok=True)
@@ -29,4 +29,5 @@ app.include_router(auth.router)
 app.include_router(campus.router)
 app.include_router(trees.router)
 app.include_router(me.router)
+app.include_router(ml.router)
 app.mount("/media", StaticFiles(directory=str(media_root)), name="media")
