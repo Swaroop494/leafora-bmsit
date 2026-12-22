@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -111,6 +111,23 @@ class CampusFeaturesPayload(BaseModel):
     features: list[CampusFeatureInput]
 
 
+HeatGrid = Annotated[
+    list[Annotated[list[Annotated[float, Field(ge=0, le=1)]], Field(max_length=16)]],
+    Field(max_length=16),
+]
+
+
+class ScanAnalysis(BaseModel):
+    """What the recognition model reported for a scan; see app/ml/analyzer.py."""
+
+    modelVersion: str = Field(..., max_length=80)
+    recognised: bool
+    otherConfidence: float = Field(..., ge=0, le=100)
+    diseasedProbability: float = Field(..., ge=0, le=1)
+    speciesHeat: HeatGrid
+    healthHeat: HeatGrid
+
+
 class ScanCreateInput(BaseModel):
     date: datetime | None = None
     girthCm: float = Field(..., gt=0, lt=2000)
@@ -126,6 +143,7 @@ class ScanCreateInput(BaseModel):
     diseaseName: str | None = None
     notes: str | None = None
     voiceNoteKey: str | None = None
+    analysis: ScanAnalysis | None = None
     candidates: list[dict[str, Any]] = Field(default_factory=list)
 
 

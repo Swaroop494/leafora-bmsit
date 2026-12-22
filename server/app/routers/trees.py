@@ -55,7 +55,7 @@ def serialize_tree(tree: Tree, lat: float, lng: float) -> dict[str, Any]:
                 "scores": dict(s.scores or {}),
                 "score": s.score,
                 "category": s.category.value,
-                "photos": [p.photo_key.value for p in s.photos] or ["leafFront", "bark", "whole"],
+                "photos": [p.photo_key.value for p in s.photos],
                 "photoUrls": {
                     p.photo_key.value: f"/api/media/{p.storage_key}"
                     for p in s.photos
@@ -67,6 +67,7 @@ def serialize_tree(tree: Tree, lat: float, lng: float) -> dict[str, Any]:
                 "diseaseName": s.disease_name,
                 "notes": s.notes,
                 "voiceNoteUrl": s.voice_note_key,
+                "analysis": s.model_versions,
             }
             for s in scans
         ],
@@ -175,6 +176,7 @@ def create_tree(
         disease_name=sc.diseaseName,
         notes=sc.notes,
         voice_note_key=sc.voiceNoteKey,
+        model_versions=sc.analysis.model_dump() if sc.analysis else None,
         review_status=ReviewStatus.pending,
         candidates=sc.candidates or payload.candidates,
     )
@@ -222,6 +224,7 @@ def add_scan(
         disease_name=payload.diseaseName,
         notes=payload.notes,
         voice_note_key=payload.voiceNoteKey,
+        model_versions=payload.analysis.model_dump() if payload.analysis else None,
         review_status=ReviewStatus.pending,
         candidates=payload.candidates,
     )
