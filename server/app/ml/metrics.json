@@ -1,0 +1,61 @@
+{
+  "version": "leafora-heads-1",
+  "encoder": "bioclip-vit-b16-int8",
+  "species": {
+    "trainPhotos": 2085,
+    "testPhotos": 670,
+    "split": "by photographer",
+    "top1": 0.782,
+    "top3": 0.915,
+    "otherTreesDeclined": 0.84,
+    "perSpeciesRecall": {
+      "Neem": 0.854,
+      "Rain Tree": 0.943,
+      "Indian Banyan": 0.917,
+      "Peepal": 0.805,
+      "Honge (Indian Beech)": 0.889,
+      "Gulmohar": 0.897,
+      "Jamun": 0.913,
+      "African Tulip": 0.504,
+      "Teak": 0.887,
+      "Tabebuia (Pink Poui)": 0.886
+    },
+    "singleLeafCheck": {
+      "Honge (Indian Beech)": {
+        "photos": 34,
+        "top1": 0.735,
+        "top3": 0.971
+      },
+      "Jamun": {
+        "photos": 32,
+        "top1": 0.938,
+        "top3": 1.0
+      },
+      "otherTreesDeclined": 0.55
+    }
+  },
+  "leafHealth": {
+    "labelledPhotos": 548,
+    "outdoorPhotos": 500,
+    "split": "each plant tested without training on it",
+    "rocAuc": 0.959,
+    "accuracy": 0.892,
+    "diseasedFound": 0.829,
+    "healthyCleared": 0.959,
+    "outdoorFlagged": 0.004,
+    "perPlantAccuracy": {
+      "Alstonia Scholaris": 0.958,
+      "Arjun": 0.979,
+      "Bael": 0.95,
+      "Basil": 0.833,
+      "Chinar": 0.833,
+      "Gauva": 0.958,
+      "Jamun": 0.831,
+      "Jatropha": 0.806,
+      "Lemon": 0.846,
+      "Mango": 0.708,
+      "Pomegranate": 0.911,
+      "Pongamia Pinnata": 0.989
+    }
+  }
+}
