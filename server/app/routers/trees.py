@@ -28,6 +28,8 @@ from app.schemas import AdoptInput, ScanCreateInput, StewardshipCreateInput, Tre
 
 router = APIRouter(prefix="/trees", tags=["trees"])
 
+TREE_NUMBER_LOCK = 0x1EAF
+
 
 def serialize_tree(tree: Tree, lat: float, lng: float) -> dict[str, Any]:
     scans = sorted(tree.scans, key=lambda s: s.date)
@@ -131,6 +133,8 @@ def create_tree(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    # Held until commit, so two students saving at once can't be handed the same number.
+    db.execute(select(func.pg_advisory_xact_lock(TREE_NUMBER_LOCK)))
     existing_ids = db.scalars(select(Tree.id)).all()
     max_num = 0
     for tid in existing_ids:
