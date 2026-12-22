@@ -5,7 +5,7 @@ import { PageHead } from "@/components/SiteNav";
 import { EcosystemCalculatorModal } from "@/components/EcosystemCalculatorModal";
 import { NativePlantingAdvisorModal } from "@/components/NativePlantingAdvisorModal";
 import { PhenologyModal } from "@/components/PhenologyModal";
-import { QrTagModal } from "@/components/QrTagModal";
+import { TreeReceipt } from "@/components/TreeReceipt";
 import { useTrees } from "@/lib/use-trees";
 import {
   Trees,
@@ -31,7 +31,7 @@ export const Route = createFileRoute("/roadmap")({
       {
         name: "description",
         content:
-          "Explore every feature beyond a simple inventory: Carbon & Ecosystem Calculator, TreeID Identification, Plant-Health-Monitoring Disease Screening, Hazard Risk Index, QR tags, and Native Advisor.",
+          "Explore every feature beyond a simple inventory: Carbon & Ecosystem Calculator, Leaf Recognition, Disease Screening, Hazard Risk Index, QR tags, and Native Advisor.",
       },
       { property: "og:title", content: "Feature Roadmap — Leafora" },
       {
@@ -124,7 +124,7 @@ function RoadmapPage() {
       title: "QR Tree Identity & Placards",
       icon: QrCode,
       tag: "Physical Tagging",
-      desc: "Generates high-resolution printable campus tree placards with bilingual names, carbon sequestered, and instant mobile QR lookup.",
+      desc: "Prints a tear-off tag for any tree, with its number, bilingual name and QR code. Print it or download it as an image.",
       actionLabel: "Generate Tree Placard",
       onAction: () => setIsQrOpen(true),
     },
@@ -151,19 +151,19 @@ function RoadmapPage() {
     },
     {
       num: "11",
-      title: "TreeID Leaf Identification",
+      title: "Leaf Recognition",
       icon: Sparkles,
-      tag: "Manu Chopra TreeID",
-      desc: "Isolates leaf boundary contours from mobile camera photos, extracts multi-scale Curvature (HoCS) and aspect ratios, and outputs top-3 candidate species.",
-      actionLabel: "Try TreeID in Capture",
+      tag: "BioCLIP vision model",
+      desc: "A vision model reads your leaf photo, suggests the three likeliest campus species, and says so when the tree isn't one it knows.",
+      actionLabel: "Try it in Capture",
       link: "/capture",
     },
     {
       num: "12",
-      title: "Plant-Health-Monitoring & Grad-CAM",
+      title: "Leaf Health & Heatmaps",
       icon: Eye,
-      tag: "CodeByPinar Engine",
-      desc: "Deep learning pathological disease detection (leaf spots, powdery mildew, bacterial blight, rust, gummosis, borers) with explainable Grad-CAM heatmaps.",
+      tag: "Trained on Indian leaves",
+      desc: "Judges whether a leaf looks healthy or diseased, with a heatmap of the parts of the photo that decided it.",
       actionLabel: "Try Disease Screening",
       link: "/capture",
     },
@@ -174,7 +174,7 @@ function RoadmapPage() {
       <PageHead
         eyebrow="Feature hub"
         title="Features beyond a simple inventory."
-        intro="Hazard Risk Index flags trees for qualified review; QR tags give each tree a lasting identity; TreeID and Plant-Health-Monitoring provide explainable AI diagnostics; multilingual support and voice notes widen participation."
+        intro="Hazard Risk Index flags trees for qualified review; QR tags give each tree a lasting identity; leaf recognition and health screening show what they based each answer on; multilingual support and voice notes widen participation."
       />
 
       <div className="sheet">
@@ -229,8 +229,12 @@ function RoadmapPage() {
       <EcosystemCalculatorModal isOpen={isEcoOpen} onClose={() => setIsEcoOpen(false)} />
       <NativePlantingAdvisorModal isOpen={isNativeOpen} onClose={() => setIsNativeOpen(false)} />
       <PhenologyModal isOpen={isPhenoOpen} onClose={() => setIsPhenoOpen(false)} />
-      {sampleTree && (
-        <QrTagModal tree={sampleTree} isOpen={isQrOpen} onClose={() => setIsQrOpen(false)} />
+      {sampleTree && isQrOpen && (
+        <TreeReceipt
+          tree={sampleTree}
+          onClose={() => setIsQrOpen(false)}
+          primary={{ label: "Done", onClick: () => setIsQrOpen(false) }}
+        />
       )}
     </div>
   );
