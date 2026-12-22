@@ -5,11 +5,12 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { HealthBadge } from "@/components/HealthBadge";
 import { PageHead } from "@/components/SiteNav";
-import { GradCamOverlay } from "@/components/GradCamOverlay";
-import { QrTagModal } from "@/components/QrTagModal";
+import { LeafHeatmap } from "@/components/LeafHeatmap";
 import { AdoptionModal } from "@/components/AdoptionModal";
 import { EcosystemCalculatorModal } from "@/components/EcosystemCalculatorModal";
 import { PhenologyModal } from "@/components/PhenologyModal";
+import { TreeReceipt } from "@/components/TreeReceipt";
+import { treeUrl } from "@/lib/tree-links";
 import { useTrees } from "@/lib/use-trees";
 import {
   addScanOnApi,
@@ -35,8 +36,8 @@ import {
   CloudRain,
   Eye,
   Heart,
-  Printer,
   QrCode,
+  ReceiptText,
   Sparkles,
   Trees,
   Wind,
@@ -73,11 +74,11 @@ function TreePage() {
   const [rescanHeight, setRescanHeight] = useState("");
 
   // Modals state
-  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [isAdoptionModalOpen, setIsAdoptionModalOpen] = useState(false);
   const [isEcoModalOpen, setIsEcoModalOpen] = useState(false);
   const [isPhenoModalOpen, setIsPhenoModalOpen] = useState(false);
-  const [showGradCam, setShowGradCam] = useState(false);
+  const [showHeatmap, setShowHeatmap] = useState(false);
+  const [receiptScanId, setReceiptScanId] = useState<string | null>(null);
 
   if (!trees) return <PageHead eyebrow={id} title="Finding this tree…" />;
   const t = trees.find((x) => x.id === id);
@@ -102,7 +103,9 @@ function TreePage() {
   const hIndex = hazardIndex(s);
 
   // Pathological disease screening for the latest scan
-  const disease = screenTreeHealth(s.symptoms, t.id + s.id, s.detectedDiseaseId);
+  const disease = screenTreeHealth(s.symptoms, s.detectedDiseaseId);
+  // Quick rescans carry no photo, so show the most recent scan the model read.
+  const read = [...t.scans].reverse().find((x) => x.analysis);
 
   const refreshMine = () => void queryClient.invalidateQueries({ queryKey: ["me", "activity"] });
 
@@ -110,14 +113,13 @@ function TreePage() {
     if (rescanning) return;
     const newG = Number(rescanGirth) > 0 ? Number(rescanGirth) : s.girthCm;
     const newH = Number(rescanHeight) > 0 ? Number(rescanHeight) : s.heightM;
-    const newScan = makeScan(newG, newH, sym, s.photos, new Date().toISOString(), {
-      diseaseId: disease.primaryDisease.id,
-    });
+    // Scored on today's signs only, so a treated tree can recover.
+    const newScan = makeScan(newG, newH, sym, []);
     setRescanning(true);
     try {
-      await addScanOnApi(id, newScan);
+      const updated = await addScanOnApi(id, newScan);
       refreshMine();
-      toast.success(`Scan added: ${newScan.category}, ${newScan.score}/100.`);
+      setReceiptScanId(updated.scans[updated.scans.length - 1]?.id ?? null);
       // Inputs clear only once the scan is safely stored, so a failed save can be retried as-is.
       setSym([]);
       setRescanGirth("");
@@ -198,10 +200,10 @@ function TreePage() {
         </button>
         <button
           type="button"
-          onClick={() => setIsQrModalOpen(true)}
+          onClick={() => setReceiptScanId(s.id)}
           className="press inline-flex items-center gap-2 rounded-full px-5 py-3 text-[0.9375rem] font-semibold glass hover:bg-white/20"
         >
-          <Printer className="size-4" />
+          <ReceiptText className="size-4" />
           Print QR tag
         </button>
         <button
@@ -281,9 +283,7 @@ function TreePage() {
 
                 {/* Pathological Disease Inference */}
                 <div className="space-y-1">
-                  <span className="eyebrow text-muted-foreground">
-                    Plant-Health-Monitoring Diagnosis
-                  </span>
+                  <span className="eyebrow text-muted-foreground">Looks most like</span>
                   <p className="text-base font-bold text-foreground">
                     {disease.primaryDisease.commonName}
                   </p>
@@ -295,28 +295,24 @@ function TreePage() {
                   </p>
                 </div>
 
-                {/* Grad-CAM Toggle Button */}
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowGradCam(!showGradCam)}
-                    className="flex items-center gap-2 rounded-xs border bg-muted/30 px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted transition-colors w-full justify-center"
-                  >
-                    <Eye className="h-3.5 w-3.5 text-primary" />
-                    {showGradCam
-                      ? "Hide Explainable Grad-CAM Heatmap"
-                      : "View Explainable Grad-CAM Heatmap"}
-                  </button>
-                </div>
-
-                {showGradCam && (
-                  <div className="pt-2">
-                    <GradCamOverlay
-                      imageSrc={s.photoUrls?.leafFront}
-                      points={disease.gradCamAttentionPoints}
-                      diseaseName={disease.primaryDisease.commonName}
-                      severity={disease.primaryDisease.severityLevel}
-                    />
+                {read?.analysis && (
+                  <div className="space-y-3 pt-2">
+                    <button
+                      type="button"
+                      aria-expanded={showHeatmap}
+                      onClick={() => setShowHeatmap(!showHeatmap)}
+                      className="flex w-full items-center justify-center gap-2 rounded-xs border bg-muted/30 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                    >
+                      <Eye className="h-3.5 w-3.5 text-primary" />
+                      {showHeatmap ? "Hide leaf heatmap" : "Show what the model looked at"}
+                    </button>
+                    {showHeatmap && (
+                      <LeafHeatmap
+                        imageSrc={read.photoUrls?.leafFront}
+                        heat={read.analysis.healthHeat}
+                        caption={`${Math.round(read.analysis.diseasedProbability * 100)}% likely diseased on ${read.date.slice(0, 10)}`}
+                      />
+                    )}
                   </div>
                 )}
 
@@ -466,17 +462,17 @@ function TreePage() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setIsQrModalOpen(true)}
+                    onClick={() => setReceiptScanId(s.id)}
                     className="text-xs text-primary font-medium hover:underline flex items-center gap-1"
                   >
                     <QrCode className="h-3.5 w-3.5" />
-                    Placard View
+                    Print tag
                   </button>
                 </div>
 
                 <div className="flex items-center gap-4">
                   <div className="rounded-md border-2 border-stone-800 bg-white p-2 shrink-0">
-                    <QRCodeSVG value={`https://leafora.bmsit.edu/trees/${t.id}`} size={96} />
+                    <QRCodeSVG value={treeUrl(t.id)} size={96} />
                   </div>
                   <div className="space-y-1 text-xs">
                     <p className="font-mono font-bold text-sm text-foreground">{t.id}</p>
@@ -627,7 +623,14 @@ function TreePage() {
       </div>
 
       {/* Feature Modals */}
-      <QrTagModal tree={t} isOpen={isQrModalOpen} onClose={() => setIsQrModalOpen(false)} />
+      {receiptScanId && (
+        <TreeReceipt
+          tree={t}
+          scanId={receiptScanId}
+          onClose={() => setReceiptScanId(null)}
+          primary={{ label: "Done", onClick: () => setReceiptScanId(null) }}
+        />
+      )}
       <AdoptionModal
         tree={t}
         isOpen={isAdoptionModalOpen}
