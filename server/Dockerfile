@@ -9,6 +9,11 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# The pinned recognition weights get their own layer, so code changes don't re-download them.
+ENV ENCODER_PATH=/opt/models/encoder.onnx
+COPY app/ml/encoder.py /tmp/encoder.py
+RUN python /tmp/encoder.py "$ENCODER_PATH"
+
 COPY . .
 
 EXPOSE 8000

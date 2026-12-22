@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     media_root: str = str(Path(__file__).resolve().parents[1] / "media")
     max_photo_bytes: int = 8 * 1024 * 1024
 
+    encoder_path: str = str(Path(__file__).resolve().parents[1] / "models" / "encoder.onnx")
+    ml_threads: int = 3
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
