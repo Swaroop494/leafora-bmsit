@@ -4,7 +4,7 @@
 
 Leafora helps campus communities build a living record of their trees. Capture field observations, review health-screening results, explore tree records spatially, and estimate the ecosystem services provided by the campus canopy.
 
-> **Project status:** Leafora is a working full-stack prototype: a TanStack Start frontend backed by a FastAPI + PostGIS API with USN-based student accounts, shared tree records and photo uploads. Its identification and health-screening logic is deterministic demonstration logic—not a deployed or validated machine-learning service. See [Current capabilities and limitations](#current-capabilities-and-limitations) before using its results for operational decisions.
+> **Project status:** Leafora is a working full-stack prototype: a TanStack Start frontend backed by a FastAPI + PostGIS API with USN-based student accounts, shared tree records and photo uploads. A vision model identifies ten campus species and screens leaves for disease; it has not been validated on BMSIT&M's own trees or by an arborist. See [Current capabilities and limitations](#current-capabilities-and-limitations) before using its results for operational decisions.
 
 **Built for:** campus sustainability teams, facilities and grounds staff, student researchers, and community tree stewards.
 
@@ -43,8 +43,9 @@ Trees provide shade, cooling, carbon storage, habitat, and other benefits, but t
 | Area | Capabilities |
 | --- | --- |
 | **Guided capture** | Add leaf, bark, crown, and optional flower/fruit photos; record girth, height, symptoms, zone, GPS, notes, and a voice note. |
-| **Tree identification** | View candidate species and confidence values from the current demonstration identification engine. |
-| **Health screening** | Review organ-level scores, a 0–100 summary, health category, symptom-based screening, care suggestions, and a Grad-CAM-style visual overlay. |
+| **Tree identification** | A BioCLIP-based model reads the leaf photo, returns the three likeliest campus species, and says when the tree is none of them. |
+| **Health screening** | Review organ-level scores, a 0–100 summary, health category, leaf-disease probability from the model, care suggestions, and a heatmap of what the model relied on. |
+| **Tree number receipt** | Every logged tree gets a permanent number (`LF-0001`…) from the server, shown on an animated receipt that feeds out of a printer. The bottom of the slip tears off as a QR tag to print or download (PNG) and fix to the tree. Rescans print one too, and it can be reprinted from the tree's page. |
 | **Tree records** | Browse a tree's measurements, scan history, health changes, QR identity, adoption status, and stewardship log. |
 | **Campus inventory** | Explore health, hazard, cooling, and biodiversity layers; filter by health category; export CSV or GeoJSON. |
 | **Ecosystem estimates** | Explore estimated biomass, carbon, CO₂ equivalent, oxygen, canopy, rainwater, cooling, and air-quality metrics. |
@@ -87,7 +88,7 @@ Input is case-insensitive and spaces are ignored, so `1by24 ece1200` is stored a
 
 ### Field capture flow
 
-The capture screen guides a user through required photos and measurements, then produces a local tree record. GPS uses the browser's location API when the device reports a location within the configured campus bounds; otherwise the current demo supplies an approximate simulated campus coordinate.
+The capture screen guides a user through required photos and measurements, then saves a tree record through the API. GPS uses the browser's location API when the device reports a location within the configured campus bounds; otherwise the current demo supplies an approximate simulated campus coordinate.
 
 ```mermaid
 flowchart TD
@@ -96,16 +97,16 @@ flowchart TD
     C --> D["Get device GPS<br/>or demo campus coordinate"]
     D --> E{"Required inputs<br/>valid?"}
     E -- "No" --> B
-    E -- "Yes" --> F["Run local demo identification<br/>and symptom screening"]
+    E -- "Yes" --> F["Model reads the leaf on the API;<br/>bark and crown scored by colour"]
     F --> G["Review candidates, score,<br/>care guidance and estimates"]
-    G --> H["Save tree and scan<br/>to browser localStorage"]
-    H --> I["Open the new tree record"]
+    G --> H["Save tree and scan to PostGIS<br/>and issue its tree number"]
+    H --> I["Print the receipt, then<br/>open the tree record"]
     I --> J["Monitor, rescan,<br/>or log stewardship"]
 ```
 
 ### Screening and scoring concept
 
-The current health-screening implementation translates selected symptoms into organ scores, applies a weighted score, assigns a category, and creates care guidance. The weights and category bands below describe the implemented scoring rule; they are not evidence of clinical or arboricultural validation.
+The current health-screening implementation turns the leaf model's disease probability, bark and crown colour, and selected symptoms into organ scores, applies a weighted score, assigns a category, and creates care guidance. The weights and category bands below describe the implemented scoring rule; they are not evidence of clinical or arboricultural validation.
 
 ```mermaid
 flowchart LR
@@ -123,6 +124,37 @@ flowchart LR
     G --> J["Stressed<br/>40–59"]
     G --> K["Critical<br/>0–39"]
     F --> L["Care suggestions<br/>and review flags"]
+```
+
+### Recognition model
+
+`POST /ml/analyze` runs the [BioCLIP](https://huggingface.co/imageomics/bioclip) image encoder (MIT, int8 ONNX) on the CPU, followed by two small classifiers trained for this project:
+
+| Tested on photos the model never trained on | Result |
+| --- | --- |
+| Field photos, right species first (670 photos, split by photographer) | 78% |
+| Field photos, right species in the top three | 92% |
+| Field photos of other trees correctly left unnamed | 84% |
+| One picked leaf: Honge, first / top three (34 photos) | 74% / 97% |
+| One picked leaf: Jamun, first / top three (32 photos) | 94% / 100% |
+| One picked leaf of another plant correctly left unnamed | 55% |
+| Diseased leaves caught (each plant unseen in training) | 83% |
+| Healthy leaves cleared | 96% |
+
+African Tulip is the weakest species (50% right first time). Full results: `server/app/ml/metrics.json`.
+
+- **Heatmaps** come from hiding 25 patches of the photo in turn and measuring how much the answer weakens.
+- **Weights:** the encoder (89 MB) is downloaded at a pinned revision and checksum while the Docker image builds. The classifiers are in `server/app/ml/heads.npz`.
+- **If the model is missing,** the endpoint returns 503 and the user can choose the species by hand. It never invents a result.
+- **Training data:** CC0 and CC BY iNaturalist photos, and Mendeley Data [hb74ynkjcn](https://doi.org/10.17632/hb74ynkjcn) (CC BY 4.0).
+
+To retrain, run this from `server/` with `scikit-learn` installed:
+
+```bash
+python -m app.ml.encoder models/encoder.onnx
+python -m training.fetch_species_photos training/data
+python -m training.fetch_leaf_health training/data
+python -m training.train_heads training/data models/encoder.onnx
 ```
 
 ### Ecosystem estimates
@@ -159,10 +191,11 @@ flowchart TB
 
 - **Routes:** `src/routes/` defines pages using TanStack Router's file-based routing.
 - **Shared UI:** `src/components/` contains product components and the `ui/` component library.
-- **Domain logic:** `src/lib/` contains tree types and catalog data, deterministic screening and identification, and ecosystem calculations.
+- **Domain logic:** `src/lib/` contains tree types and catalog data, health scoring rules, the recognition client, and ecosystem calculations.
 - **Client persistence:** tree inventory and related browser features use local storage; records do not synchronize between people or devices.
 - **Server runtime:** `src/server.ts` wraps the TanStack Start server entry; route guards verify the session against the API during SSR.
-- **API:** `server/app/routers/` holds `auth` (USN accounts, JWT cookies, rate limits), `trees` (records, scans, photos, adoption, care log), `me` (the dashboard's activity feed) and `campus` (GeoJSON features, admin editing). Schema changes go through Alembic migrations in `server/alembic/versions/`.
+- **Recognition model:** `server/app/ml/` runs inference; `server/training/` rebuilds the classifiers.
+- **API:** `server/app/routers/` holds `ml` (leaf analysis), `auth` (USN accounts, JWT cookies, rate limits), `trees` (records, scans, photos, adoption, care log), `me` (the dashboard's activity feed) and `campus` (GeoJSON features, admin editing). Schema changes go through Alembic migrations in `server/alembic/versions/`.
 
 ## Data model
 
@@ -337,7 +370,7 @@ Leafora is not yet a multi-user commercial service. Before deploying it for real
 
 - **Backend and persistence:** replace browser-only storage with an authenticated API and durable database, including backups, migrations, access control, and synchronization.
 - **Identity and authorization:** USN accounts with student and admin roles exist; connect them to the college's identity provider or turn on `REQUIRE_ROSTER` with an imported student roster before real use.
-- **Real model inference:** integrate versioned identification and health models, provide provenance and confidence handling, and evaluate them on representative local data.
+- **Model validation:** evaluate species and leaf-health accuracy on photos of BMSIT&M's own trees, and add species as the inventory grows.
 - **Human review and safety:** make arborist validation and escalation workflows explicit; do not treat automated screening as diagnosis or a hazard clearance.
 - **Privacy and consent:** define policies for location, photographs, voice recordings, retention, access, and deletion; obtain consent where required.
 - **Reliable field capture:** implement and test offline queues, upload retry, duplicate handling, and conflict resolution if offline operation is required.
@@ -350,8 +383,10 @@ Leafora is not yet a multi-user commercial service. Before deploying it for real
 
 The interface includes ambitious AI and field-work workflows, but the implementation in this repository has important boundaries:
 
-- **Identification is a simulation.** The current TreeID module uses catalog features and deterministic seed-based logic; it does not run a trained computer-vision model on uploaded image pixels.
-- **Health screening is rule-based demo logic.** Symptoms and deterministic sample selection drive disease labels, scores, and care suggestions. Grad-CAM-style points are generated illustrative coordinates, not model-derived explanations.
+- **Recognition covers ten species.** Other trees should come back as "not one of these", and the user can type the species. See [Recognition model](#recognition-model) for measured accuracy.
+- **Leaf health is healthy-or-diseased.** The model was trained on leaves photographed against a plain background. The named condition (leaf spot, chlorosis…) is a suggestion from leaf colour, not a diagnosis.
+- **Bark and crown use colour rules,** not a trained model.
+- **Quick rescans have no photo,** so they score only the signs you tick.
 - **Saving needs the API.** Trees, scans, adoptions and care logs are stored in PostGIS through the FastAPI backend. The browser keeps a read cache for faster loads; when the API is unreachable, saves fail with a visible error instead of being kept locally.
 - **Photos are stored on the API server's disk** (`MEDIA_ROOT`), not in object storage. Voice notes stay in the browser and are not uploaded.
 - **Phenology observations and language choice are browser-local.**
